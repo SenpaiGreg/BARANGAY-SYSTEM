@@ -1,0 +1,234 @@
+from django.db import models
+from django.contrib.auth.models import AbstractUser
+
+class User(AbstractUser):
+    """Extended User model with role-based access"""
+    ROLE_CHOICES = [
+        ('super_admin', 'Super Admin'),
+        ('admin', 'Admin'),
+    ]
+    
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='admin')
+    middle_name = models.CharField(max_length=100, blank=True, null=True)
+    birth_date = models.DateField(blank=True, null=True)
+    profile_picture_url = models.TextField(blank=True, null=True)
+    requires_password_change = models.BooleanField(default=False)
+    
+    class Meta:
+        ordering = ['-date_joined']
+        db_table = 'user'
+    
+    def __str__(self):
+        return f"{self.username} ({self.get_role_display()})"
+    
+    def get_role_display(self):
+        return dict(self.ROLE_CHOICES).get(self.role, 'Admin')
+
+
+class Resident(models.Model):
+    """Resident profile model"""
+    resident_no = models.CharField(max_length=20, unique=True, blank=True, null=True)
+    first_name = models.CharField(max_length=100, default='')
+    last_name = models.CharField(max_length=100, default='')
+    middle_name = models.CharField(max_length=100, blank=True, null=True)
+    suffix = models.CharField(max_length=100, blank=True, null=True)
+    birth_date = models.DateField(null=True, blank=True)
+    gender = models.CharField(max_length=10, choices=[('Male', 'Male'), ('Female', 'Female')], blank=True)
+    civil_status = models.CharField(
+        max_length=20,
+        choices=[
+            ('Single', 'Single'),
+            ('Married', 'Married'),
+            ('Widow/er', 'Widow/er'),
+            ('Separated', 'Separated'),
+            ('Widowed', 'Widowed'),
+            ('Divorced', 'Divorced'),
+        ],
+        blank=True
+    )
+    address = models.TextField(blank=True, null=True)
+    employment_status = models.CharField(max_length=100, blank=True, null=True)
+    contact_no = models.CharField(max_length=20, blank=True, null=True)
+    email_address = models.EmailField(blank=True, null=True)
+    place_of_birth = models.CharField(max_length=150, blank=True, null=True)
+    height = models.CharField(max_length=20, blank=True, null=True)
+    weight = models.CharField(max_length=20, blank=True, null=True)
+    religion = models.CharField(max_length=100, blank=True, null=True)
+    educational_attainment = models.JSONField(blank=True, null=True)
+    house_block_lot_no = models.CharField(max_length=120, blank=True, null=True)
+    street_purok_sitio_subd = models.CharField(max_length=180, blank=True, null=True)
+    barangay = models.CharField(max_length=120, blank=True, null=True)
+    city_municipality = models.CharField(max_length=120, blank=True, null=True)
+    province = models.CharField(max_length=120, blank=True, null=True)
+    provincial_house_block_lot_no = models.CharField(max_length=120, blank=True, null=True)
+    provincial_street_purok_sitio_subd = models.CharField(max_length=180, blank=True, null=True)
+    provincial_barangay = models.CharField(max_length=120, blank=True, null=True)
+    provincial_city_municipality = models.CharField(max_length=120, blank=True, null=True)
+    provincial_province = models.CharField(max_length=120, blank=True, null=True)
+    
+    life_status = models.CharField(
+        max_length=20,
+        choices=[('Alive', 'Alive'), ('Deceased', 'Deceased')],
+        default='Alive'
+    )
+    sector = models.CharField(
+        max_length=50,
+        choices=[
+            ('Senior Citizen', 'Senior Citizen'), 
+            ('Single Parent', 'Single Parent'), 
+            ('PWD', 'PWD'), 
+            ('N/A', 'N/A')
+        ],
+        default='N/A'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        db_table = 'resident'
+    
+    def __str__(self):
+        return f"{self.first_name} {self.last_name}"
+        
+    def save(self, *args, **kwargs):
+        if not self.resident_no:
+            last_resident = Resident.objects.order_by('id').last()
+            if last_resident:
+                self.resident_no = f"{(last_resident.id + 1):04d}"
+            else:
+                self.resident_no = "0001"
+        super().save(*args, **kwargs)
+
+
+class Household(models.Model):
+    """Household model"""
+    STATUS_CHOICES = [
+        ('active', 'Active'),
+        ('inactive', 'Inactive'),
+        ('pending', 'Pending'),
+    ]
+
+    TENURE_CHOICES = [
+        ('owned', 'Owned'),
+        ('rent', 'Rent'),
+    ]
+    
+    household_head = models.ForeignKey(User, on_delete=models.CASCADE, related_name='households')
+    household_no = models.CharField(max_length=20, unique=True, blank=True, null=True)
+    household_head_resident = models.ForeignKey(
+        Resident,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='headed_households'
+    )
+    house_block_lot_no = models.CharField(max_length=120, blank=True, null=True)
+    street_purok_sitio_subd = models.CharField(max_length=180, blank=True, null=True)
+    barangay = models.CharField(max_length=120, blank=True, null=True)
+    city_municipality = models.CharField(max_length=120, blank=True, null=True)
+    purok = models.CharField(max_length=100, blank=True, null=True)
+    address = models.TextField()
+    tenure_type = models.CharField(max_length=20, choices=TENURE_CHOICES, default='owned')
+    members = models.ManyToManyField(Resident, through='HouseholdMember', blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        db_table = 'household'
+    
+    def __str__(self):
+        return self.household_no or f"Household - {self.household_head}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if not self.household_no and self.pk:
+            self.household_no = f"HH-{self.pk:04d}"
+            super().save(update_fields=['household_no'])
+
+
+class HouseholdMember(models.Model):
+    household = models.ForeignKey(Household, on_delete=models.CASCADE)
+    resident = models.ForeignKey(Resident, on_delete=models.CASCADE)
+    relationship = models.CharField(max_length=120, blank=True, null=True)
+
+    class Meta:
+        db_table = 'api_household_members'
+        unique_together = ('household', 'resident')
+
+    def __str__(self):
+        return f"{self.household} - {self.resident}"
+
+
+class Document(models.Model):
+    """Document model for tracking issued documents"""
+    DOC_TYPES = [
+        ('barangay_clearance', 'Barangay Clearance'),
+        ('resident_certificate', 'Resident Certificate'),
+        ('business_permit', 'Business Permit'),
+        ('indigency', 'Indigency Certificate'),
+        ('other', 'Other'),
+    ]
+    
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+        ('completed', 'Completed'),
+    ]
+    
+    resident = models.ForeignKey(User, on_delete=models.CASCADE, related_name='documents')
+    document_type = models.CharField(max_length=50, choices=DOC_TYPES)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    request_date = models.DateTimeField(auto_now_add=True)
+    approved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_documents')
+    approved_date = models.DateTimeField(null=True, blank=True)
+    completion_date = models.DateTimeField(null=True, blank=True)
+    
+    class Meta:
+        db_table = 'documents'
+    
+    def __str__(self):
+        return f"{self.get_document_type_display()} - {self.resident.username}"
+
+
+class ResidentChangeRequest(models.Model):
+    """Approval workflow for admin-requested resident update/delete actions."""
+
+    ACTION_CHOICES = [
+        ('update', 'Update'),
+        ('delete', 'Delete'),
+    ]
+
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('declined', 'Declined'),
+    ]
+
+    resident = models.ForeignKey(Resident, on_delete=models.CASCADE, related_name='change_requests')
+    requested_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='resident_change_requests')
+    action = models.CharField(max_length=10, choices=ACTION_CHOICES)
+    reason = models.TextField()
+    original_data = models.JSONField(blank=True, null=True)
+    proposed_data = models.JSONField(blank=True, null=True)
+    resulting_data = models.JSONField(blank=True, null=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
+    decision_reason = models.TextField(blank=True, null=True)
+    processed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='processed_resident_change_requests'
+    )
+    processed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'resident_change_request'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.get_action_display()} request for {self.resident} ({self.status})"
