@@ -1,0 +1,14 @@
+DJANGO to POSTGRESQL connection:
+ command:
+
+NOTE: must be in the environment
+
+1st:  manage.py shell
+
+2nd: from django.db import connection
+
+     # Try to connect
+      connection.ensure_connection()
+
+      # Check if connection works
+      print(connection.is_usable())

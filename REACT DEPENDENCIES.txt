@@ -1,0 +1,9 @@
+npm uninstall eslint
+
+npm install eslint@9.39.3 --save-dev
+
+npm install eslint-plugin-react-hooks@7.0.1 eslint-plugin-react-refresh@0.4.26 --save-dev
+
+ npm install axios
+
+  npm install axios --legacy-peer-deps ##### --legacy-peer-deps -> ignore strict dependencies kahit may error sa pag install

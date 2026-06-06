@@ -1,0 +1,4 @@
+DJANGO:
+http://127.0.0.1:8000/
+
+POSTGRESQL: 5432

@@ -1,0 +1,10 @@
+DJANGO COMMAND:
+
+  NOTE: ALWAYS USED environment before commands!!!
+
+  pip list -> get all packages and it's version in django
+  pip freeze > requirements.txt -> sends all the version to a created file -> requirements.txt
+  pip install -r requirements.txt -> when you want to download all the packages that you used 
+                                     from your venv that is in the requirements.txt
+
+ venv\Scripts\activate or .\Scripts\activate -> activate environment in django

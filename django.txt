@@ -1,0 +1,38 @@
+Command:
+    django-admin startproject config . //Creates the project folder (config)
+
+    OUTPUT:
+    config/              <-- project folder (settings for all apps)
+├─ __init__.py
+├─ settings.py           <-- configuration like database, installed apps
+├─ urls.py               <-- routes for your project
+├─ wsgi.py               <-- for deployment
+└─ asgi.py               <-- for async deployment
+manage.py                <-- command-line tool for managing your project
+
+Description:
+Once per project
+Use it when starting a brand new website or system
+Example: You’re building a barangay management system → you create a project called config or tutorial.
+
+
+Command: 
+    .\manage.py startapp quickstart //Creates an app folder inside your project (quickstart/)
+
+    OUTPUT:
+    quickstart/
+├─ __init__.py
+├─ admin.py              <-- manage admin interface for this app
+├─ apps.py               <-- app configuration
+├─ models.py             <-- define database tables
+├─ views.py              <-- define database tables
+├─ tests.py              <-- write automated tests
+
+Description: 
+Multiple times per project
+Use it for each distinct feature of your project.
+
+Example for a barangay system:
+residents app → handles residents info
+households app → handles household data
+payments app → handles payment records
