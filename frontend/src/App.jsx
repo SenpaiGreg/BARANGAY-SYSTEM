@@ -24,6 +24,7 @@ import SuperAdminReports from "./pages/super admin pages/SuperAdminReports";
 import SuperAdminAccount from "./pages/super admin pages/SuperAdminAccount";
 import SuperAdminTrials from "./pages/super admin pages/SuperAdminTrials";
 import SuperAdminSettings from "./pages/super admin pages/SuperAdminSettings";
+import SuperAdminArchive from "./pages/super admin pages/SuperAdminArchive";
 
 import LoginForm from "./pages/LoginForm";
 import DiagnosticsPage from "./pages/DiagnosticsPage";
@@ -63,6 +64,7 @@ function App() {
           <Route path="accounts" element={<SuperAdminAccount />} />
           <Route path="audit-trails" element={<SuperAdminTrials />} />
           <Route path="settings" element={<SuperAdminSettings />} />
+          <Route path="archive" element={<SuperAdminArchive />} />
         </Route>
 
         {/* Admin Layout with nested routes - Only for admin role */}

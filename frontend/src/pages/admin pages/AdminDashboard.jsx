@@ -8,6 +8,7 @@ import {
   Divider,
   Badge,
   Stack,
+  LinearProgress,
 } from "@mui/material";
 
 import PeopleAltOutlinedIcon from "@mui/icons-material/PeopleAltOutlined";
@@ -16,12 +17,47 @@ import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import NotificationsNoneOutlinedIcon from "@mui/icons-material/NotificationsNoneOutlined";
 import API from "../../api/axiosConfig";
 
+const formatTimeAgo = (dateString) => {
+  if (!dateString) return "";
+  const now = new Date();
+  const date = new Date(dateString);
+  const diffInSeconds = Math.floor((now - date) / 1000);
+
+  if (diffInSeconds < 60) return "Just now";
+  const diffInMinutes = Math.floor(diffInSeconds / 60);
+  if (diffInMinutes === 1) return "1 min ago";
+  if (diffInMinutes < 60) return `${diffInMinutes} mins ago`;
+
+  const diffInHours = Math.floor(diffInMinutes / 60);
+  if (diffInHours === 1) return "1 hr ago";
+  if (diffInHours < 24) return `${diffInHours} hrs ago`;
+
+  const diffInDays = Math.floor(diffInHours / 24);
+  if (diffInDays === 1) return "Yesterday";
+  if (diffInDays < 30) return `${diffInDays} days ago`;
+
+  const diffInMonths = Math.floor(diffInDays / 30);
+  if (diffInMonths === 1) return "1 month ago";
+  if (diffInMonths < 12) return `${diffInMonths} months ago`;
+
+  return `${Math.floor(diffInMonths / 12)} years ago`;
+};
+
 function AdminDashboard() {
   const [stats, setStats] = useState({
     residents: 0,
     households: 0,
     documents: 0,
     requests: 0,
+    demographics: {
+      on_school: 0,
+      out_of_school: 0,
+      senior: 0,
+      pwd: 0,
+      solo_parent: 0,
+      housewife: 0,
+    },
+    recent_activities: [],
   });
   const [requestUpdates, setRequestUpdates] = useState([]);
 
@@ -36,6 +72,15 @@ function AdminDashboard() {
             ...prev,
             residents: response.data.stats?.residents || 0,
             households: response.data.stats?.households || 0,
+            demographics: response.data.stats?.demographics || {
+              on_school: 0,
+              out_of_school: 0,
+              senior: 0,
+              pwd: 0,
+              solo_parent: 0,
+              housewife: 0,
+            },
+            recent_activities: response.data.stats?.recent_activities || [],
           }));
         }
       } catch (error) {
@@ -80,43 +125,35 @@ function AdminDashboard() {
     flexDirection: "column",
   };
 
-  const activities = requestUpdates.slice(0, 5).map((item) => ({
-    name: `${item.resident?.first_name || "Resident"} ${item.resident?.last_name || ""}`.trim(),
-    role: "Resident",
-    action: `${item.action.toUpperCase()} request is ${item.status.toUpperCase()}`,
-  }));
+  const activities = (stats.recent_activities && stats.recent_activities.length > 0)
+    ? stats.recent_activities
+    : requestUpdates.slice(0, 5).map((item) => ({
+        name: `${item.resident?.first_name || "Resident"} ${item.resident?.last_name || ""}`.trim(),
+        role: "Resident",
+        action: `${item.action.toUpperCase()} request is ${item.status.toUpperCase()}`,
+      }));
 
   const pendingCount = requestUpdates.filter(req => req.status.toLowerCase() === "pending").length;
 
-  const formatDateTime = (value) => {
-    if (!value) return "-";
-    try {
-      return new Date(value).toLocaleString();
-    } catch {
-      return value;
-    }
-  };
 
   return (
     <Box
       sx={{
         width: "100%",
         boxSizing: "border-box",
-        px: { xs: 3, sm: 4, md: 6, lg: 8 },
-        py: { xs: 4, md: 6 },
+        px: { xs: 3, sm: 4, md: 5 },
+        py: { xs: 3, md: 4 },
         bgcolor: "#f9fafc", // Slightly softer background for premium look, contrasts the white cards better
         minHeight: "100vh",
       }}
     >
       {/* Header Section */}
-      <Box sx={{ mb: 5 }}>
+      <Box sx={{ mb: 4 }}>
         <Typography
           variant="h4"
           sx={{
-            fontWeight: 800,
-            mb: 1.5,
-            color: "#111",
-            letterSpacing: "-0.5px",
+            fontWeight: "bold",
+            mb: 1,
           }}
         >
           Dashboard
@@ -215,8 +252,11 @@ function AdminDashboard() {
                   />
                 </Badge>
               </Box>
-              <Typography sx={{ color: "#333", fontWeight: 600, mt: 2 }}>
-                {pendingCount} waiting
+              <Typography
+                variant="h5"
+                sx={{ fontWeight: 800, color: "#111", mt: 2 }}
+              >
+                {pendingCount}
               </Typography>
             </CardContent>
           </Card>
@@ -249,15 +289,22 @@ function AdminDashboard() {
                   },
                 ]
               ).map((activity, index) => (
-                <Box key={index}>
-                  <Box sx={{ py: 2.5 }}>
-                    <Typography sx={{ fontWeight: 700, color: "#111", mb: 0.5 }}>
-                      {activity.name}{" "}
-                      <span style={{ fontWeight: 500, color: "#666" }}>
-                        ({activity.role})
-                      </span>
-                    </Typography>
-                    <Typography sx={{ color: "#555" }}>
+                <Box key={activity.id || index}>
+                  <Box sx={{ py: 2 }}>
+                    <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", mb: 0.5 }}>
+                      <Typography sx={{ fontWeight: 700, color: "#111", fontSize: "0.95rem" }}>
+                        {activity.name}{" "}
+                        <span style={{ fontWeight: 500, color: "#666", fontSize: "0.85rem" }}>
+                          ({activity.role})
+                        </span>
+                      </Typography>
+                      {activity.created_at && (
+                        <Typography variant="caption" sx={{ color: "#64748b", fontWeight: 600, fontSize: "0.75rem", whiteSpace: "nowrap", ml: 1 }}>
+                          {formatTimeAgo(activity.created_at)}
+                        </Typography>
+                      )}
+                    </Box>
+                    <Typography sx={{ color: "#555", fontSize: "0.88rem" }}>
                       {activity.action}
                     </Typography>
                   </Box>
@@ -278,40 +325,60 @@ function AdminDashboard() {
               Demographics
             </Typography>
 
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                mb: 3,
-                alignItems: "center",
-              }}
-            >
-              <Typography sx={{ color: "#555", fontWeight: 600 }}>
-                Senior Citizen
-              </Typography>
-              <Typography
-                sx={{ fontWeight: 800, fontSize: "1.1rem", color: "#111" }}
-              >
-                1,500
-              </Typography>
-            </Box>
-
-            <Divider sx={{ mb: 3, borderColor: "#eaeaea" }} />
-
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <Typography sx={{ color: "#555", fontWeight: 600 }}>PWD</Typography>
-              <Typography
-                sx={{ fontWeight: 800, fontSize: "1.1rem", color: "#111" }}
-              >
-                500
-              </Typography>
-            </Box>
+            <Stack spacing={3}>
+              {[
+                { label: "on School", value: stats.demographics.on_school },
+                { label: "out of School", value: stats.demographics.out_of_school },
+                { label: "Senior", value: stats.demographics.senior },
+                { label: "PWD", value: stats.demographics.pwd },
+                { label: "Solo Parent", value: stats.demographics.solo_parent },
+                { label: "Housewife", value: stats.demographics.housewife },
+              ].map((item, index) => {
+                const total = stats.residents > 0 ? stats.residents : 1;
+                const percentage = Math.round((item.value / total) * 100) || 0;
+                
+                return (
+                  <Box key={index}>
+                    <Box
+                      sx={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        mb: 1,
+                        alignItems: "center",
+                      }}
+                    >
+                      <Typography sx={{ color: "#555", fontWeight: 600 }}>
+                        {item.label}
+                      </Typography>
+                      <Typography
+                        sx={{ fontWeight: 800, fontSize: "1.1rem", color: "#111" }}
+                      >
+                        {item.value.toLocaleString()}
+                      </Typography>
+                    </Box>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                      <LinearProgress
+                        variant="determinate"
+                        value={percentage}
+                        sx={{
+                          flexGrow: 1,
+                          height: 8,
+                          borderRadius: 4,
+                          backgroundColor: "#f0f0f0",
+                          "& .MuiLinearProgress-bar": {
+                            backgroundColor: "#b76e66",
+                            borderRadius: 4,
+                          },
+                        }}
+                      />
+                      <Typography sx={{ color: "#888", fontSize: "0.85rem", minWidth: "35px" }}>
+                        {percentage}%
+                      </Typography>
+                    </Box>
+                  </Box>
+                );
+              })}
+            </Stack>
           </Paper>
         </Box>
 

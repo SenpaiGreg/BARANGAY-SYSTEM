@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import User, Resident, Household, HouseholdMember, Document, ResidentChangeRequest
+from .models import User, Resident, Household, HouseholdMember, Document, ResidentChangeRequest, HouseholdChangeRequest
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -34,6 +34,30 @@ class ResidentSerializer(serializers.ModelSerializer):
         model = Resident
         fields = '__all__'
 
+    def validate(self, data):
+        first_name = data.get('first_name')
+        last_name = data.get('last_name')
+        birth_date = data.get('birth_date')
+
+        # Check for duplicates on creation or update
+        if first_name and last_name and birth_date:
+            qs = Resident.objects.filter(
+                first_name__iexact=first_name,
+                last_name__iexact=last_name,
+                birth_date=birth_date,
+                is_archived=False
+            )
+            
+            if self.instance:
+                qs = qs.exclude(pk=self.instance.pk)
+                
+            if qs.exists():
+                raise serializers.ValidationError(
+                    "A resident with the exact same First Name, Last Name, and Date of Birth already exists."
+                )
+                
+        return data
+
 
 class HouseholdSerializer(serializers.ModelSerializer):
     household_head = UserSerializer(read_only=True)
@@ -52,6 +76,7 @@ class HouseholdSerializer(serializers.ModelSerializer):
                 'relationship': membership.relationship or (
                     'Head of the Family' if membership.resident_id == head_id else ''
                 ),
+                'family_head_id': membership.family_head_id,
             }
             for membership in memberships
         ]
@@ -97,6 +122,31 @@ class ResidentChangeRequestSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'resident',
+            'requested_by',
+            'action',
+            'reason',
+            'original_data',
+            'proposed_data',
+            'resulting_data',
+            'status',
+            'decision_reason',
+            'processed_by',
+            'processed_at',
+            'created_at',
+            'updated_at',
+        ]
+
+
+class HouseholdChangeRequestSerializer(serializers.ModelSerializer):
+    household = HouseholdSerializer(read_only=True)
+    requested_by = UserSerializer(read_only=True)
+    processed_by = UserSerializer(read_only=True)
+
+    class Meta:
+        model = HouseholdChangeRequest
+        fields = [
+            'id',
+            'household',
             'requested_by',
             'action',
             'reason',

@@ -1,4 +1,4 @@
-import React, { useState, createContext, useContext } from "react";
+import React, { useState } from "react";
 import {
   AppBar,
   Toolbar,
@@ -8,6 +8,7 @@ import {
   Menu,
   MenuItem,
   Avatar,
+  Box,
 } from "@mui/material";
 import { ThemeProvider } from "@mui/material/styles";
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -15,19 +16,10 @@ import LogoutIcon from "@mui/icons-material/Logout";
 import { Link, Outlet, useNavigate } from "react-router-dom";
 
 //Import of other Pictures/Files/Pages
-import TestLogo from "../../logo/argie.jpg";
+import TestLogo from "../../logo/LOGO BARANGAY.png";
 import theme from "../../theme/theme";
-
-// Create Barangay Context
-const BarangayContext = createContext();
-
-export const useBarangay = () => {
-  const context = useContext(BarangayContext);
-  if (!context) {
-    throw new Error("useBarangay must be used within SuperAdmin component");
-  }
-  return context;
-};
+import { BarangayContext } from "./BarangayContext";
+import API from "../../api/axiosConfig";
 
 function SuperAdmin() {
   const [anchorEl, setAnchorEl] = useState(null);
@@ -36,20 +28,57 @@ function SuperAdmin() {
   const user = JSON.parse(localStorage.getItem("user") || "{}");
 
   // Barangay Information State
-  const [barangayInfo, setBarangayInfo] = useState({
-    name: "Barangay Sto. Niño",
-    description: "Profiling and Record Management System",
-    email: "barangaystonino@example.com",
-    phone: "+63 2 1234 5678",
-    logo: null, // null means use default
+  const [barangayInfo, setBarangayInfo] = useState(() => {
+    const savedInfo = localStorage.getItem("barangayInfo");
+    if (savedInfo) {
+      try {
+        return JSON.parse(savedInfo);
+      } catch (e) {
+        console.error("Failed to parse saved barangay info", e);
+      }
+    }
+    return {
+      name: "LOGO BARANGAY",
+      description: "Profiling and Record Management System",
+      email: "barangaystonino@example.com",
+      phone: "+63 2 1234 5678",
+      logo: null, // null means use default
+    };
   });
 
   const updateBarangayInfo = (newInfo) => {
-    setBarangayInfo((prev) => ({
-      ...prev,
-      ...newInfo,
-    }));
+    setBarangayInfo((prev) => {
+      const updated = { ...prev, ...newInfo };
+      localStorage.setItem("barangayInfo", JSON.stringify(updated));
+      return updated;
+    });
   };
+
+  // Also listen to storage changes in case Super Admin changes it in another tab
+  React.useEffect(() => {
+    const handleStorageChange = (e) => {
+      if (e.key === "barangayInfo" && e.newValue) {
+        setBarangayInfo(JSON.parse(e.newValue));
+      }
+    };
+    window.addEventListener("storage", handleStorageChange);
+    return () => window.removeEventListener("storage", handleStorageChange);
+  }, []);
+
+  // Fetch settings from API on load
+  React.useEffect(() => {
+    const fetchSettings = async () => {
+      try {
+        const response = await API.get("/settings/barangay/");
+        if (response.data?.success) {
+          updateBarangayInfo(response.data.data);
+        }
+      } catch (error) {
+        console.error("Failed to fetch barangay settings from backend", error);
+      }
+    };
+    fetchSettings();
+  }, []);
 
   const handleMenuOpen = (event) => {
     setAnchorEl(event.currentTarget);
@@ -78,13 +107,15 @@ function SuperAdmin() {
       <>
         {/* Navbar */}
         <ThemeProvider theme={theme}>
-          <AppBar position="static" color="primary" elevation={0}>
+          <AppBar position="static" color="primary" elevation={0} sx={{ width: "100%" }}>
             <Toolbar
               sx={{
                 display: "flex",
                 justifyContent: "space-between",
+                flexWrap: "wrap",
                 minHeight: 100,
                 px: 4,
+                py: 2
               }}
             >
               <div
@@ -132,7 +163,7 @@ function SuperAdmin() {
                 </div>
               </div>
 
-              <div style={{ display: "flex" }}>
+              <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center" }}>
                 <Button
                   component={Link}
                   to="/super-admin/dashboard"
@@ -310,6 +341,28 @@ function SuperAdmin() {
                   Audit Trails
                 </Button>
                 <Button
+                  component={Link}
+                  to="/super-admin/archive"
+                  sx={{
+                    color: "white",
+                    width: "8rem",
+                    margin: "1rem 0",
+                    fontWeight: "600",
+                    textTransform: "none",
+                    textDecoration: "none",
+                    "&:hover": { backgroundColor: "#e5cbcb", color: "black" },
+                    "&:focus": {
+                      backgroundColor: "#ffffffde",
+                      color: "black",
+                      borderColor: "#e5cbcb",
+                      outline: "none",
+                    },
+                    borderRadius: "0",
+                  }}
+                >
+                  Archive
+                </Button>
+                <Button
                   onClick={handleMenuOpen}
                   sx={{
                     width: "5rem",
@@ -396,7 +449,7 @@ function SuperAdmin() {
                     <Typography>Logout</Typography>
                   </MenuItem>
                 </Menu>
-              </div>
+              </Box>
             </Toolbar>
           </AppBar>
         </ThemeProvider>

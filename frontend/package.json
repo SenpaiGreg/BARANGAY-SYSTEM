@@ -19,6 +19,7 @@
     "react-dom": "^19.2.0",
     "react-easy-crop": "^5.5.7",
     "react-router-dom": "^7.13.1",
+    "react-to-print": "^3.3.0",
     "recharts": "^3.7.0"
   },
   "devDependencies": {

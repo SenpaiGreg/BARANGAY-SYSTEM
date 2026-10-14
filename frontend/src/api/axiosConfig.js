@@ -6,7 +6,7 @@ const API = axios.create({
   headers: {
     "Content-Type": "application/json",
   },
-  timeout: 30000, // 30 second timeout (more generous)
+  timeout: 30000, // 30 second timeout
   withCredentials: false, // Don't send cookies for cross-origin requests
 });
 
@@ -21,12 +21,14 @@ API.interceptors.request.use(
         console.warn("Could not parse user from localStorage:", e);
       }
     }
-    console.log("Request config:", {
-      url: config.url,
-      baseURL: config.baseURL,
-      method: config.method,
-      headers: config.headers,
-    });
+    if (import.meta.env.DEV) {
+      console.log("Request config:", {
+        url: config.url,
+        baseURL: config.baseURL,
+        method: config.method,
+        headers: config.headers,
+      });
+    }
     return config;
   },
   (error) => {
@@ -38,7 +40,9 @@ API.interceptors.request.use(
 // Add a response interceptor to handle errors
 API.interceptors.response.use(
   (response) => {
-    console.log("Response success:", response.status, response.data);
+    if (import.meta.env.DEV) {
+      console.log("Response success:", response.status, response.data);
+    }
     return response;
   },
   (error) => {

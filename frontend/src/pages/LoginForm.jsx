@@ -18,7 +18,7 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
 import { useNavigate } from "react-router-dom";
 import { useLocation } from "react-router-dom";
-import TestLogo from "../logo/argie.jpg";
+import TestLogo from "../logo/LOGO BARANGAY.png";
 import API from "../api/axiosConfig";
 
 function SlideTransition(props) {
@@ -103,8 +103,6 @@ const LoginForm = () => {
         const fName = response.data.user.first_name;
         const lName = response.data.user.last_name;
         const userName = fName && lName ? `${fName} ${lName}` : fName || response.data.user.username;
-        const roleDisplay =
-          response.data.user.role === "super_admin" ? "Super Admin" : "Admin";
 
         setMessageType("success");
         if (response.data.user.requires_password_change) {

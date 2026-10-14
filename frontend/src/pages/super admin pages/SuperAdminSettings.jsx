@@ -14,15 +14,51 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Slider,
+  Stack,
 } from "@mui/material";
+import Cropper from "react-easy-crop";
 import EditIcon from "@mui/icons-material/Edit";
 import BackupIcon from "@mui/icons-material/Backup";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SaveIcon from "@mui/icons-material/Save";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
-import TestLogo from "../../logo/argie.jpg";
-import { useBarangay } from "./SuperAdmin";
+import TestLogo from "../../logo/LOGO BARANGAY.png";
+import { useBarangay } from "./BarangayContext";
 import UserProfileSettings from "../../components/UserProfileSettings";
+import API from "../../api/axiosConfig";
+
+const createImage = (url) =>
+  new Promise((resolve, reject) => {
+    const image = new Image();
+    image.addEventListener("load", () => resolve(image));
+    image.addEventListener("error", (error) => reject(error));
+    image.setAttribute("crossOrigin", "anonymous");
+    image.src = url;
+  });
+
+const getCroppedImageDataUrl = async (imageSrc, cropPixels) => {
+  const image = await createImage(imageSrc);
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+
+  canvas.width = cropPixels.width;
+  canvas.height = cropPixels.height;
+
+  context.drawImage(
+    image,
+    cropPixels.x,
+    cropPixels.y,
+    cropPixels.width,
+    cropPixels.height,
+    0,
+    0,
+    cropPixels.width,
+    cropPixels.height,
+  );
+
+  return canvas.toDataURL("image/jpeg", 0.9);
+};
 
 function SuperAdminSettings() {
   const { barangayInfo, updateBarangayInfo } = useBarangay();
@@ -43,14 +79,32 @@ function SuperAdminSettings() {
   const [openBackupDialog, setOpenBackupDialog] = useState(false);
   const [openRestoreDialog, setOpenRestoreDialog] = useState(false);
 
+  const [cropDialogOpen, setCropDialogOpen] = useState(false);
+  const [imageForCrop, setImageForCrop] = useState("");
+  const [crop, setCrop] = useState({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(1);
+  const [croppedAreaPixels, setCroppedAreaPixels] = useState(null);
+
   const handleEditClick = () => {
     setEditForm(barangayInfo);
     setIsEditing(true);
   };
 
-  const handleSaveClick = () => {
-    updateBarangayInfo(editForm);
-    setIsEditing(false);
+  React.useEffect(() => {
+    setEditForm(barangayInfo);
+  }, [barangayInfo]);
+
+  const handleSaveClick = async () => {
+    try {
+      const response = await API.put("/settings/barangay/", editForm);
+      if (response.data?.success) {
+        updateBarangayInfo(response.data.data);
+        setIsEditing(false);
+      }
+    } catch (error) {
+      console.error("Failed to save settings", error);
+      alert("Failed to save settings to database.");
+    }
   };
 
   const handleEditChange = (e) => {
@@ -100,9 +154,49 @@ function SuperAdminSettings() {
       const reader = new FileReader();
       reader.onload = (e) => {
         const base64Logo = e.target?.result;
-        updateBarangayInfo({ logo: base64Logo });
+        if (typeof base64Logo === "string") {
+          setImageForCrop(base64Logo);
+          setCrop({ x: 0, y: 0 });
+          setZoom(1);
+          setCropDialogOpen(true);
+        }
       };
       reader.readAsDataURL(file);
+      event.target.value = "";
+    }
+  };
+
+  const onCropComplete = (_croppedArea, croppedPixels) => {
+    setCroppedAreaPixels(croppedPixels);
+  };
+
+  const handleApplyCrop = async () => {
+    if (!imageForCrop || !croppedAreaPixels) {
+      setCropDialogOpen(false);
+      return;
+    }
+
+    try {
+      const croppedImage = await getCroppedImageDataUrl(
+        imageForCrop,
+        croppedAreaPixels,
+      );
+      
+      const payload = { ...editForm, logo: croppedImage };
+      const response = await API.put("/settings/barangay/", payload);
+      
+      if (response.data?.success) {
+        updateBarangayInfo(response.data.data);
+        setEditForm(response.data.data);
+      } else {
+        alert("Failed to save logo.");
+      }
+      
+      setCropDialogOpen(false);
+    } catch (error) {
+      console.error("Crop error:", error);
+      alert("Failed to crop image.");
+      setCropDialogOpen(false);
     }
   };
 
@@ -153,7 +247,7 @@ function SuperAdminSettings() {
           <Divider sx={{ mb: 3 }} />
 
           <Grid container spacing={3}>
-            <Grid item xs={12} sm={4}>
+            <Grid size={{ xs: 12, sm: 4 }}>
               <Box
                 sx={{
                   display: "flex",
@@ -237,7 +331,7 @@ function SuperAdminSettings() {
               </Box>
             </Grid>
 
-            <Grid item xs={12} sm={8}>
+            <Grid size={{ xs: 12, sm: 8 }}>
               {isEditing ? (
                 <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
                   <TextField
@@ -328,7 +422,7 @@ function SuperAdminSettings() {
           <Divider sx={{ mb: 3 }} />
 
           <Grid container spacing={2}>
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -340,7 +434,7 @@ function SuperAdminSettings() {
               />
             </Grid>
 
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -352,7 +446,7 @@ function SuperAdminSettings() {
               />
             </Grid>
 
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -364,7 +458,7 @@ function SuperAdminSettings() {
               />
             </Grid>
 
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -376,7 +470,7 @@ function SuperAdminSettings() {
               />
             </Grid>
 
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -388,7 +482,7 @@ function SuperAdminSettings() {
               />
             </Grid>
 
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -400,7 +494,7 @@ function SuperAdminSettings() {
               />
             </Grid>
 
-            <Grid item xs={12} sm={6} md={4}>
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <FormControlLabel
                 control={
                   <Switch
@@ -433,7 +527,7 @@ function SuperAdminSettings() {
           <Divider sx={{ mb: 3 }} />
 
           <Grid container spacing={3}>
-            <Grid item xs={12} sm={6}>
+            <Grid size={{ xs: 12, sm: 6 }}>
               <Button
                 fullWidth
                 variant="contained"
@@ -454,7 +548,7 @@ function SuperAdminSettings() {
               </Button>
             </Grid>
 
-            <Grid item xs={12} sm={6}>
+            <Grid size={{ xs: 12, sm: 6 }}>
               <Button
                 fullWidth
                 variant="contained"
@@ -540,6 +634,76 @@ function SuperAdminSettings() {
             Proceed
           </Button>
         </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={cropDialogOpen}
+        onClose={() => setCropDialogOpen(false)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogContent>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.5 }}>
+            Adjust Barangay Logo
+          </Typography>
+
+          <Box
+            sx={{
+              position: "relative",
+              width: "100%",
+              height: 260,
+              backgroundColor: "#111",
+              borderRadius: 2,
+              overflow: "hidden",
+            }}
+          >
+            <Cropper
+              image={imageForCrop}
+              crop={crop}
+              zoom={zoom}
+              aspect={1}
+              cropShape="round"
+              showGrid={false}
+              onCropChange={setCrop}
+              onZoomChange={setZoom}
+              onCropComplete={onCropComplete}
+            />
+          </Box>
+
+          <Stack spacing={1} sx={{ mt: 2 }}>
+            <Typography variant="caption" sx={{ color: "#666" }}>
+              Zoom
+            </Typography>
+            <Slider
+              value={zoom}
+              min={1}
+              max={3}
+              step={0.05}
+              onChange={(_e, value) => setZoom(value)}
+            />
+          </Stack>
+
+          <Box sx={{ display: "flex", gap: 1.5, justifyContent: "flex-end", mt: 2 }}>
+            <Button
+              variant="outlined"
+              onClick={() => setCropDialogOpen(false)}
+              sx={{ textTransform: "none" }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="contained"
+              onClick={handleApplyCrop}
+              sx={{
+                bgcolor: "#9F423C",
+                "&:hover": { bgcolor: "#803430" },
+                textTransform: "none",
+              }}
+            >
+              Apply Crop
+            </Button>
+          </Box>
+        </DialogContent>
       </Dialog>
     </Container>
   );

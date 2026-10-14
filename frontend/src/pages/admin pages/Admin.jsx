@@ -14,14 +14,61 @@ import {
 import { ThemeProvider } from "@mui/material/styles";
 import LogoutIcon from "@mui/icons-material/Logout";
 import SettingsIcon from "@mui/icons-material/Settings";
-import TestLogo from "../../logo/argie.jpg";
+import TestLogo from "../../logo/LOGO BARANGAY.png";
 import theme from "../../theme/theme";
+import API from "../../api/axiosConfig";
 
 function Admin() {
   const navigate = useNavigate();
   const [anchorEl, setAnchorEl] = useState(null);
 
   const user = JSON.parse(localStorage.getItem("user") || "{}");
+
+  const [barangayInfo, setBarangayInfo] = useState(() => {
+    const savedInfo = localStorage.getItem("barangayInfo");
+    if (savedInfo) {
+      try {
+        return JSON.parse(savedInfo);
+      } catch (e) {
+        console.error("Failed to parse saved barangay info", e);
+      }
+    }
+    return {
+      name: "LOGO BARANGAY",
+      description: "Profiling and Record Management System",
+      email: "barangaystonino@example.com",
+      phone: "+63 2 1234 5678",
+      logo: null,
+    };
+  });
+
+  // Also listen to storage changes in case Super Admin changes it in another tab
+  React.useEffect(() => {
+    const handleStorageChange = (e) => {
+      if (e.key === "barangayInfo" && e.newValue) {
+        setBarangayInfo(JSON.parse(e.newValue));
+      }
+    };
+    window.addEventListener("storage", handleStorageChange);
+    return () => window.removeEventListener("storage", handleStorageChange);
+  }, []);
+
+  // Fetch settings from API on load
+  React.useEffect(() => {
+    const fetchSettings = async () => {
+      try {
+        const response = await API.get("/settings/barangay/");
+        if (response.data?.success) {
+          const newInfo = response.data.data;
+          setBarangayInfo(newInfo);
+          localStorage.setItem("barangayInfo", JSON.stringify(newInfo));
+        }
+      } catch (error) {
+        console.error("Failed to fetch barangay settings from backend", error);
+      }
+    };
+    fetchSettings();
+  }, []);
 
   const handleProfileMenuOpen = (event) => {
     setAnchorEl(event.currentTarget);
@@ -51,7 +98,7 @@ function Admin() {
   return (
     <ThemeProvider theme={theme}>
       {/* Navbar */}
-      <AppBar position="static" color="primary" elevation={0}>
+      <AppBar position="static" color="primary" elevation={0} sx={{ minWidth: "max-content", width: "100%" }}>
         <Toolbar
           sx={{
             display: "flex",
@@ -63,7 +110,7 @@ function Admin() {
           {/* Logo and Title */}
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <img
-              src={TestLogo}
+              src={barangayInfo.logo || TestLogo}
               alt="Logo"
               style={{
                 width: "3rem",
@@ -84,7 +131,7 @@ function Admin() {
                     whiteSpace: "nowrap",
                   }}
                 >
-                  Barangay Sto. Niño
+                  {barangayInfo.name}
                 </span>
 
                 <br />
@@ -97,7 +144,7 @@ function Admin() {
                     whiteSpace: "nowrap",
                   }}
                 >
-                  Profiling and Record Management System
+                  {barangayInfo.description}
                 </span>
               </Typography>
             </div>

@@ -23,8 +23,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Optionally load a local .env for development (requires python-dotenv)
 try:
     from dotenv import load_dotenv
-    load_dotenv(os.path.join(Path(__file__).resolve().parent.parent, '.env'))
-except Exception:
+    # .env is stored at the repository root (one level above backend)
+    load_dotenv(BASE_DIR.parent / '.env')
+except ImportError:
     pass
 
 # SECURITY WARNING: keep the secret key used in production secret!

@@ -14,7 +14,7 @@ import {
 import { ThemeProvider } from "@mui/material/styles";
 import LogoutIcon from "@mui/icons-material/Logout";
 import SettingsIcon from "@mui/icons-material/Settings";
-import TestLogo from "../../logo/argie.jpg";
+import TestLogo from "../../logo/LOGO BARANGAY.png";
 import theme from "../../theme/theme";
 
 function AdminLayout() {
@@ -48,8 +48,8 @@ function AdminLayout() {
   return (
     <ThemeProvider theme={theme}>
       {/* Navbar */}
-      <AppBar position="static" color="primary" elevation={0}>
-        <Toolbar sx={{ display: "flex", justifyContent: "space-between", minHeight: 100, px: 4 }}>
+      <AppBar position="static" color="primary" elevation={0} sx={{ width: "100%" }}>
+        <Toolbar sx={{ display: "flex", justifyContent: "space-between", minHeight: 100, px: 4, overflowX: "auto" }}>
           {/* Logo and Title */}
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <img
@@ -94,7 +94,7 @@ function AdminLayout() {
           </div>
 
           {/* Navigation Buttons */}
-          <div style={{ display: "flex" }}>
+          <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: 1 }}>
             <Button
               component={Link}
               to="/admin"
@@ -183,6 +183,28 @@ function AdminLayout() {
             >
               Documents
             </Button>
+            <Button
+              component={Link}
+              to="/admin/request"
+              sx={{
+                color: "white",
+                width: "8rem",
+                margin: "1rem 0",
+                fontWeight: "600",
+                textTransform: "none",
+                textDecoration: "none",
+                "&:hover": { backgroundColor: "#e5cbcb", color: "black" },
+                "&:focus": {
+                  backgroundColor: "#ffffffde",
+                  color: "black",
+                  borderColor: "#e5cbcb",
+                  outline: "none",
+                },
+                borderRadius: "0",
+              }}
+            >
+              Request
+            </Button>
 
             {/* Profile Menu */}
             <Button
@@ -241,7 +263,7 @@ function AdminLayout() {
                 <Typography>Logout</Typography>
               </MenuItem>
             </Menu>
-          </div>
+          </Box>
         </Toolbar>
       </AppBar>
 

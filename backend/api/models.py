@@ -77,10 +77,12 @@ class Resident(models.Model):
             ('Senior Citizen', 'Senior Citizen'), 
             ('Single Parent', 'Single Parent'), 
             ('PWD', 'PWD'), 
+            ('Housewife', 'Housewife'),
             ('N/A', 'N/A')
         ],
         default='N/A'
     )
+    is_archived = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -129,8 +131,9 @@ class Household(models.Model):
     purok = models.CharField(max_length=100, blank=True, null=True)
     address = models.TextField()
     tenure_type = models.CharField(max_length=20, choices=TENURE_CHOICES, default='owned')
-    members = models.ManyToManyField(Resident, through='HouseholdMember', blank=True)
+    members = models.ManyToManyField(Resident, through='HouseholdMember', through_fields=('household', 'resident'), blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
+    is_archived = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -151,6 +154,7 @@ class HouseholdMember(models.Model):
     household = models.ForeignKey(Household, on_delete=models.CASCADE)
     resident = models.ForeignKey(Resident, on_delete=models.CASCADE)
     relationship = models.CharField(max_length=120, blank=True, null=True)
+    family_head = models.ForeignKey(Resident, on_delete=models.CASCADE, null=True, blank=True, related_name='family_members')
 
     class Meta:
         db_table = 'api_household_members'
@@ -177,7 +181,8 @@ class Document(models.Model):
         ('completed', 'Completed'),
     ]
     
-    resident = models.ForeignKey(User, on_delete=models.CASCADE, related_name='documents')
+    resident = models.ForeignKey(Resident, on_delete=models.SET_NULL, related_name='documents', null=True, blank=True)
+    purpose = models.CharField(max_length=150, blank=True, null=True)
     document_type = models.CharField(max_length=50, choices=DOC_TYPES)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     request_date = models.DateTimeField(auto_now_add=True)
@@ -196,6 +201,7 @@ class ResidentChangeRequest(models.Model):
     """Approval workflow for admin-requested resident update/delete actions."""
 
     ACTION_CHOICES = [
+        ('create', 'Create'),
         ('update', 'Update'),
         ('delete', 'Delete'),
     ]
@@ -204,9 +210,10 @@ class ResidentChangeRequest(models.Model):
         ('pending', 'Pending'),
         ('approved', 'Approved'),
         ('declined', 'Declined'),
+        ('cancelled', 'Cancelled'),
     ]
 
-    resident = models.ForeignKey(Resident, on_delete=models.CASCADE, related_name='change_requests')
+    resident = models.ForeignKey(Resident, on_delete=models.CASCADE, related_name='change_requests', null=True, blank=True)
     requested_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='resident_change_requests')
     action = models.CharField(max_length=10, choices=ACTION_CHOICES)
     reason = models.TextField()
@@ -223,6 +230,8 @@ class ResidentChangeRequest(models.Model):
         related_name='processed_resident_change_requests'
     )
     processed_at = models.DateTimeField(null=True, blank=True)
+    request_ip = models.CharField(max_length=45, blank=True, null=True)
+    processed_ip = models.CharField(max_length=45, blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -232,3 +241,101 @@ class ResidentChangeRequest(models.Model):
 
     def __str__(self):
         return f"{self.get_action_display()} request for {self.resident} ({self.status})"
+
+class HouseholdChangeRequest(models.Model):
+    """Approval workflow for admin-requested household archive/update actions."""
+
+    ACTION_CHOICES = [
+        ('update', 'Update'),
+        ('archive', 'Archive'),
+        ('remove_member', 'Remove Member'),
+        ('create', 'Create'),
+    ]
+
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('declined', 'Declined'),
+        ('cancelled', 'Cancelled'),
+    ]
+
+    household = models.ForeignKey(Household, on_delete=models.CASCADE, related_name='change_requests', null=True, blank=True)
+    requested_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='household_change_requests')
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    reason = models.TextField()
+    original_data = models.JSONField(blank=True, null=True)
+    proposed_data = models.JSONField(blank=True, null=True)
+    resulting_data = models.JSONField(blank=True, null=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
+    decision_reason = models.TextField(blank=True, null=True)
+    processed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='processed_household_change_requests'
+    )
+    processed_at = models.DateTimeField(null=True, blank=True)
+    request_ip = models.CharField(max_length=45, blank=True, null=True)
+    processed_ip = models.CharField(max_length=45, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'household_change_request'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.get_action_display()} request for {self.household} ({self.status})"
+
+class BarangaySettings(models.Model):
+    name = models.CharField(max_length=255, default="LOGO BARANGAY")
+    description = models.TextField(blank=True, null=True, default="Profiling and Record Management System")
+    email = models.EmailField(blank=True, null=True, default="barangaystonino@example.com")
+    phone = models.CharField(max_length=50, blank=True, null=True, default="+63 2 1234 5678")
+    logo_base64 = models.TextField(blank=True, null=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'barangay_settings'
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def get_settings(cls):
+        obj, created = cls.objects.get_or_create(id=1)
+        return obj
+
+
+class AuditLog(models.Model):
+    """Universal audit log model covering all barangay system activities (A to F & exports)"""
+    CATEGORY_CHOICES = [
+        ('resident', 'Resident Management'),
+        ('household', 'Household Management'),
+        ('document', 'Document Issuance'),
+        ('account', 'Account Management'),
+        ('settings', 'Barangay Settings'),
+        ('security', 'Security & Access'),
+    ]
+
+    action = models.CharField(max_length=80)
+    category = models.CharField(max_length=30, choices=CATEGORY_CHOICES, default='resident')
+    actor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='audit_logs')
+    actor_name = models.CharField(max_length=150, blank=True, null=True)
+    actor_role = models.CharField(max_length=50, blank=True, null=True)
+    ip_address = models.CharField(max_length=45, blank=True, null=True)
+    target_name = models.CharField(max_length=200, blank=True, null=True)
+    target_id = models.CharField(max_length=50, blank=True, null=True)
+    status = models.CharField(max_length=30, default='completed')
+    reason = models.TextField(blank=True, null=True)
+    decision_reason = models.TextField(blank=True, null=True)
+    details = models.JSONField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'audit_log'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"[{self.category.upper()}] {self.action} by {self.actor_name or 'System'} at {self.created_at}"

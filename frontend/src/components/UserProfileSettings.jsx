@@ -167,6 +167,7 @@ function UserProfileSettings({ title = "My Profile" }) {
       setProfile((prev) => ({ ...prev, profile_picture_url: croppedImage }));
       setCropDialogOpen(false);
     } catch (error) {
+      console.error("Crop error:", error);
       setErrorMsg("Failed to crop image. Please try another image.");
       setCropDialogOpen(false);
     }

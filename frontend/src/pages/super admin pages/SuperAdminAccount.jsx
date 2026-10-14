@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Container,
   Paper,
@@ -10,6 +10,7 @@ import {
   TextField,
   InputAdornment,
   Collapse,
+  Popover,
   Grid,
   Select,
   MenuItem,
@@ -24,6 +25,11 @@ import {
   Alert,
   IconButton,
   Tooltip,
+  FormGroup,
+  FormControlLabel,
+  Checkbox,
+  Radio,
+  RadioGroup,
 } from "@mui/material";
 import AdminPanelSettingsIcon from "@mui/icons-material/AdminPanelSettings";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -157,8 +163,23 @@ function SuperAdminAccount() {
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [showFilters, setShowFilters] = useState(false);
-  const [filters, setFilters] = useState({ role: [], status: [] });
+  const [filterAnchor, setFilterAnchor] = useState(null);
+  const [filters, setFilters] = useState({ role: [], status: [], sortOrder: "asc" });
+
+  const handleFilterToggle = (name, value) => {
+    setFilters((prev) => {
+      const arr = prev[name] || [];
+      if (arr.includes(value)) {
+        return { ...prev, [name]: arr.filter((v) => v !== value) };
+      }
+      return { ...prev, [name]: [...arr, value] };
+    });
+  };
+
+  const toggleSelectAllFilter = (name, isChecked, options = []) => {
+    setFilters((prev) => ({ ...prev, [name]: isChecked ? [...options] : [] }));
+  };
+
   const [formData, setFormData] = useState({
     username: "",
     password: getDefaultPasswordForRole("admin"),
@@ -440,11 +461,7 @@ function SuperAdminAccount() {
 
   // ===== Deactivate Account Handlers =====
 
-  const handleDeactivateFromTable = (account) => {
-    setSelectedAccount(account);
-    setConfirmAction("deactivate");
-    setOpenActionConfirm(true);
-  };
+
 
   const handleDeactivateFromUpdate = () => {
     setConfirmAction("deactivate");
@@ -579,7 +596,7 @@ function SuperAdminAccount() {
     return role === "super_admin" ? "Super Admin" : "Admin";
   };
 
-  const getAccountStatus = (account) => {
+  const getAccountStatus = useCallback((account) => {
     if (!account.is_active) return "Deactivated";
 
     const isCurrentLoggedInUser =
@@ -595,7 +612,7 @@ function SuperAdminAccount() {
 
     const minutesSinceLastLogin = (Date.now() - lastLogin) / 60000;
     return minutesSinceLastLogin <= 15 ? "Active" : "Offline";
-  };
+  }, [currentSessionUser]);
 
   const getStatusChipProps = (status) => {
     if (status === "Active") {
@@ -636,16 +653,24 @@ function SuperAdminAccount() {
       }
 
       return true;
-    });
-  }, [accounts, searchQuery, filters, currentSessionUser]);
+    }).sort((a, b) => filters.sortOrder === "desc" ? b.id - a.id : a.id - b.id);
+  }, [accounts, searchQuery, filters, getAccountStatus]);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (filters.role?.length) count += filters.role.length;
+    if (filters.status?.length) count += filters.status.length;
+    return count;
+  }, [filters]);
 
   return (
-    <Container
-      maxWidth="xl"
+    <Box
       sx={{
-        py: { xs: 4, md: 6 },
-        px: { xs: 2, md: 4 },
-        bgcolor: "#fff",
+        width: "100%",
+        boxSizing: "border-box",
+        px: { xs: 3, sm: 4, md: 5 },
+        py: { xs: 3, md: 4 },
+        bgcolor: "#f8fafc",
         minHeight: "100vh",
       }}
     >
@@ -655,6 +680,8 @@ function SuperAdminAccount() {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          flexWrap: "wrap",
+          gap: 2,
           mb: 4,
         }}
       >
@@ -669,11 +696,11 @@ function SuperAdminAccount() {
             bgcolor: "#9F423C",
             "&:hover": { bgcolor: "#803430" },
             textTransform: "none",
-            borderRadius: "6px",
+            borderRadius: "8px",
             px: 3,
-            py: 1.5,
-            fontWeight: 600,
-            boxShadow: "none",
+            py: 1.1,
+            fontWeight: 700,
+            boxShadow: "0 2px 6px rgba(159, 66, 60, 0.25)",
           }}
         >
           Add Admin Account
@@ -701,154 +728,344 @@ function SuperAdminAccount() {
           </Alert>
         )}
 
-      {/* Controls Row */}
-      <Box
+      {/* Search & Filter Toolbar */}
+      <Paper
+        elevation={0}
         sx={{
+          p: 2,
+          mb: 3,
+          borderRadius: 2.5,
+          border: "1px solid #e2e8f0",
+          bgcolor: "#ffffff",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
           flexWrap: "wrap",
           gap: 2,
-          mb: 2,
         }}
       >
-        <Box
-          sx={{
-            display: "flex",
-            gap: 2,
-            flexWrap: "wrap",
-            alignItems: "center",
-          }}
-        >
+        <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "center" }}>
           <TextField
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search"
+            placeholder="Search by name, username, email..."
             variant="outlined"
             size="small"
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
-                  <SearchIcon sx={{ color: "#9e9e9e" }} />
+                  <SearchIcon sx={{ color: "#94a3b8", fontSize: "1.2rem" }} />
                 </InputAdornment>
               ),
               sx: {
-                bgcolor: "#f4f0ef",
-                "& fieldset": { border: "none" },
-                borderRadius: "6px",
-                width: "300px",
+                bgcolor: "#f8fafc",
+                borderRadius: "8px",
+                "& fieldset": { borderColor: "#e2e8f0" },
+                "&:hover fieldset": { borderColor: "#cbd5e1" },
+                "&.Mui-focused fieldset": { borderColor: "#9F423C" },
+                width: { xs: "100%", sm: "320px" },
+                fontSize: "0.9rem",
               },
             }}
           />
           <Button
-            onClick={() => setShowFilters((prev) => !prev)}
+            onClick={(e) => setFilterAnchor(e.currentTarget)}
             startIcon={<FilterAltOutlinedIcon />}
             sx={{
-              bgcolor: showFilters ? "#e8e4e3" : "#f4f0ef",
-              color: "#6c6c6c",
+              bgcolor: filterAnchor || activeFilterCount > 0 ? "#fbeeee" : "#f8fafc",
+              color: filterAnchor || activeFilterCount > 0 ? "#9F423C" : "#475569",
+              border: "1px solid",
+              borderColor: filterAnchor || activeFilterCount > 0 ? "#f0b6b2" : "#e2e8f0",
               textTransform: "none",
-              borderRadius: "6px",
-              px: 3,
-              py: 1,
+              borderRadius: "8px",
+              px: 2.5,
+              py: 0.9,
               fontWeight: 600,
-              "&:hover": { bgcolor: "#e8e4e3" },
+              "&:hover": { bgcolor: "#fbeeee", borderColor: "#f0b6b2" },
             }}
           >
-            Filter
+            Filters {activeFilterCount > 0 && `(${activeFilterCount})`}
           </Button>
         </Box>
-      </Box>
 
-      <Collapse in={showFilters}>
-        <FilterPanel
-          showTitle
-          groups={[
-            {
-              label: "Role",
-              name: "role",
-              options: [
-                { label: "Admin", value: "admin" },
-                { label: "Super Admin", value: "super_admin" },
-              ],
-            },
-            {
-              label: "Status",
-              name: "status",
-              options: ["Active", "Offline", "Deactivated"],
-            },
-          ]}
-          filters={filters}
-          setFilters={setFilters}
-        />
-      </Collapse>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Chip
+            label={`Total Accounts: ${filteredAccounts.length}`}
+            size="small"
+            sx={{
+              bgcolor: "#f1f5f9",
+              color: "#334155",
+              fontWeight: 700,
+              borderRadius: "6px",
+              fontSize: "0.8rem",
+            }}
+          />
+        </Box>
+      </Paper>
+
+      <Popover
+        open={Boolean(filterAnchor)}
+        anchorEl={filterAnchor}
+        onClose={() => setFilterAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'center' }}
+        disableScrollLock
+        transitionDuration={0}
+        slotProps={{
+          paper: {
+            sx: {
+              mt: 1,
+              borderRadius: 0,
+              boxShadow: "0 4px 20px rgba(0,0,0,0.1)",
+              border: "1px solid rgba(159,66,60,0.12)",
+              bgcolor: "#fbf7f6",
+            }
+          }
+        }}
+      >
+        <Box
+          sx={{
+            p: 1.5,
+            width: { xs: 240, sm: 260 },
+            maxWidth: "100%",
+            position: "relative",
+          }}
+        >
+          <Grid container spacing={1} justifyContent="flex-start">
+            {[
+              {
+                label: "Role",
+                name: "role",
+                options: ["admin", "super_admin"],
+                labels: { "admin": "Admin", "super_admin": "Super Admin" },
+              },
+              {
+                label: "Status",
+                name: "status",
+                options: ["Active", "Offline", "Deactivated"],
+                labels: { "Active": "Active", "Offline": "Offline", "Deactivated": "Deactivated" },
+              },
+            ].map((f) => (
+              <Grid item xs={6} key={f.name}>
+                <Box sx={{ mb: 1.5 }}>
+                  <Typography
+                    variant="body2"
+                    sx={{ fontWeight: 700, color: "#333", mb: 0.2, fontSize: "0.65rem", textTransform: "uppercase" }}
+                  >
+                    {f.label}
+                  </Typography>
+                  <FormGroup>
+                    <FormControlLabel
+                      sx={{
+                        "& .MuiFormControlLabel-label": {
+                          fontWeight: 700,
+                          color: "#4a4a4a",
+                          fontSize: "0.7rem",
+                        },
+                        mb: 0.5,
+                      }}
+                      control={
+                        <Checkbox
+                          size="small"
+                          sx={{
+                            color: "#9F423C",
+                            padding: "2px 6px",
+                            "& .MuiSvgIcon-root": { fontSize: "1.1rem" },
+                            "&.Mui-checked": { color: "#9F423C" },
+                          }}
+                          checked={
+                            Array.isArray(filters[f.name]) &&
+                            f.options.length > 0 &&
+                            f.options.every((opt) =>
+                              filters[f.name].includes(opt),
+                            )
+                          }
+                          onChange={(e) =>
+                            toggleSelectAllFilter(
+                              f.name,
+                              e.target.checked,
+                              f.options,
+                            )
+                          }
+                        />
+                      }
+                      label="Select All"
+                    />
+                    {f.options.map((opt) => (
+                      <FormControlLabel
+                        key={opt}
+                        sx={{
+                          "& .MuiFormControlLabel-label": {
+                            fontWeight: 500,
+                            color: "#333",
+                            fontSize: "0.7rem",
+                            textTransform: "capitalize",
+                          },
+                        }}
+                        control={
+                          <Checkbox
+                            size="small"
+                            sx={{
+                              color: "#9F423C",
+                              padding: "2px 6px",
+                              "& .MuiSvgIcon-root": { fontSize: "1rem" },
+                              "&.Mui-checked": { color: "#9F423C" },
+                            }}
+                            checked={
+                              Array.isArray(filters[f.name]) &&
+                              filters[f.name].includes(opt)
+                            }
+                            onChange={() => handleFilterToggle(f.name, opt)}
+                          />
+                        }
+                        label={f.labels ? f.labels[opt] : opt}
+                      />
+                    ))}
+                  </FormGroup>
+                </Box>
+              </Grid>
+            ))}
+            <Grid item xs={12}>
+              <Box sx={{ mb: 1, mt: 1 }}>
+                <Typography variant="body2" sx={{ fontWeight: 700, color: "#333", mb: 0.5, fontSize: "0.65rem", textTransform: "uppercase" }}>
+                  Sort Order
+                </Typography>
+                <RadioGroup
+                  value={filters.sortOrder || "asc"}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, sortOrder: e.target.value }))}
+                >
+                  <FormControlLabel
+                    value="asc"
+                    sx={{
+                      "& .MuiFormControlLabel-label": {
+                        fontWeight: 500,
+                        color: "#333",
+                        fontSize: "0.7rem",
+                      },
+                    }}
+                    control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1.1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 6px" }} />}
+                    label="Ascending"
+                  />
+                  <FormControlLabel
+                    value="desc"
+                    sx={{
+                      "& .MuiFormControlLabel-label": {
+                        fontWeight: 500,
+                        color: "#333",
+                        fontSize: "0.7rem",
+                      },
+                    }}
+                    control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1.1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 6px" }} />}
+                    label="Descending"
+                  />
+                </RadioGroup>
+              </Box>
+            </Grid>
+          </Grid>
+          
+          <Box sx={{ mt: 3, display: "flex", justifyContent: "center" }}>
+            <Button
+              onClick={() => {
+                setFilters({ role: [], status: [], sortOrder: "asc" });
+                setFilterAnchor(null);
+              }}
+              sx={{
+                color: "#666",
+                textTransform: "none",
+                fontWeight: 600,
+                "&:hover": { bgcolor: "rgba(0,0,0,0.05)" },
+              }}
+            >
+              Clear Filters
+            </Button>
+          </Box>
+        </Box>
+      </Popover>
 
       {/* Accounts Table */}
-      <Paper elevation={0} sx={{ p: 0, bgcolor: "transparent" }}>
-        <Typography sx={{ mb: 3, color: "#555", fontWeight: 600 }}>
-          Total Accounts: {filteredAccounts.length}
-        </Typography>
-
-        {tableLoading ? (
-          <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
-            <CircularProgress />
-          </Box>
-        ) : filteredAccounts.length === 0 ? (
-          <Typography
-            variant="body1"
-            sx={{ color: "#999", textAlign: "center", py: 4 }}
-          >
-            No administrator accounts found.
+      {tableLoading ? (
+        <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
+          <CircularProgress size={36} sx={{ color: "#9F423C" }} />
+        </Box>
+      ) : filteredAccounts.length === 0 ? (
+        <Paper
+          elevation={0}
+          sx={{
+            p: 4,
+            textAlign: "center",
+            borderRadius: 2.5,
+            border: "1px solid #e2e8f0",
+            bgcolor: "#fff",
+          }}
+        >
+          <Typography variant="body1" sx={{ color: "#64748b" }}>
+            No administrator accounts found matching the search or filter criteria.
           </Typography>
-        ) : (
-          <TableContainer>
-            <Table>
-              <TableHead>
-                <TableRow sx={{ backgroundColor: "#f5f5f5" }}>
-                  {[
-                    "ID",
-                    "Username",
-                    "Full Name",
-                    "Email",
-                    "Role",
-                    "Status",
-                    "Date Joined",
-                    "Actions",
-                  ].map((head) => (
-                    <TableCell
-                      key={head}
-                      sx={{
-                        fontWeight: 800,
-                        color: "#1a1a1a",
-                        borderBottom: "1px solid #e0e0e0",
-                        borderTop: "1px solid #e0e0e0",
-                        py: 2,
-                        fontSize: "0.85rem",
-                        textAlign: head === "Actions" ? "center" : "left",
-                      }}
-                    >
-                      {head}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {filteredAccounts.map((account) => {
-                  const currentStatus = getAccountStatus(account);
-                  const statusChip = getStatusChipProps(currentStatus);
-                  return (
-                    <TableRow
-                      key={account.id}
-                      sx={{
-                        "&:hover": { backgroundColor: "#f9f9f9" },
-                        "&:last-child td, &:last-child th": { border: 0 },
-                      }}
-                    >
+        </Paper>
+      ) : (
+        <TableContainer
+          component={Paper}
+          elevation={0}
+          sx={{
+            borderRadius: 2.5,
+            border: "1px solid #e2e8f0",
+            overflow: "hidden",
+            bgcolor: "#ffffff",
+            boxShadow: "0 1px 3px rgba(0,0,0,0.02)",
+          }}
+        >
+          <Table>
+            <TableHead>
+              <TableRow sx={{ backgroundColor: "#f8fafc" }}>
+                {[
+                  "ID",
+                  "Username",
+                  "Full Name",
+                  "Email",
+                  "Role",
+                  "Status",
+                  "Date Joined",
+                  "Actions",
+                ].map((head) => (
+                  <TableCell
+                    key={head}
+                    sx={{
+                      fontWeight: 800,
+                      color: "#334155",
+                      borderBottom: "1px solid #e2e8f0",
+                      py: 2,
+                      fontSize: "0.85rem",
+                      bgcolor: "#f8fafc",
+                      textAlign: head === "Actions" ? "center" : "left",
+                      pl: head === "ID" ? { xs: 2, sm: 2, md: 3, lg: 4 } : undefined,
+                      pr: head === "Actions" ? { xs: 2, sm: 2, md: 3, lg: 4 } : undefined,
+                    }}
+                  >
+                    {head}
+                  </TableCell>
+                ))}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {filteredAccounts.map((account) => {
+                const currentStatus = getAccountStatus(account);
+                const statusChip = getStatusChipProps(currentStatus);
+                return (
+                  <TableRow
+                    key={account.id}
+                    sx={{
+                      "&:hover": { bgcolor: "#f8fafc" },
+                      transition: "background-color 0.15s ease",
+                      "&:last-child td, &:last-child th": { border: 0 },
+                    }}
+                  >
                       <TableCell
                         sx={{
                           color: "#555",
                           py: 2.5,
                           borderBottom: "1px solid #eee",
                           fontSize: "0.85rem",
+                          pl: { xs: 2, sm: 2, md: 3, lg: 4 },
                         }}
                       >
                         {account.id}
@@ -923,26 +1140,16 @@ function SuperAdminAccount() {
                           textAlign: "center",
                           py: 2.5,
                           borderBottom: "1px solid #eee",
+                          pr: { xs: 2, sm: 2, md: 3, lg: 4 },
                         }}
                       >
                         <Tooltip title="Edit">
                           <IconButton
                             size="small"
-                            sx={{ color: "#4a4a4a", mr: 0.5 }}
+                            sx={{ color: "#4a4a4a" }}
                             onClick={() => handleOpenUpdate(account)}
                           >
                             <EditIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip
-                          title={account.is_active ? "Deactivate" : "Activate"}
-                        >
-                          <IconButton
-                            size="small"
-                            sx={{ color: "#4a4a4a" }}
-                            onClick={() => handleDeactivateFromTable(account)}
-                          >
-                            <DeleteIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
                       </TableCell>
@@ -953,7 +1160,6 @@ function SuperAdminAccount() {
             </Table>
           </TableContainer>
         )}
-      </Paper>
 
       {/* ===== Create Account Dialog ===== */}
       <Dialog
@@ -1484,11 +1690,11 @@ function SuperAdminAccount() {
       <Dialog
         open={openResetPassword}
         onClose={() => !loading && setOpenResetPassword(false)}
-        maxWidth="sm"
+        maxWidth="xs"
         fullWidth
         PaperProps={{ sx: dialogPaperSx }}
       >
-        <DialogContent sx={{ pt: 4, pb: 4 }}>
+        <DialogContent sx={{ pt: 4, pb: 4, px: { xs: 3, sm: 5 } }}>
           <Typography variant="h5" sx={dialogHeaderSx}>
             RESET PASSWORD
           </Typography>
@@ -1651,7 +1857,7 @@ function SuperAdminAccount() {
           </Box>
         </DialogContent>
       </Dialog>
-    </Container>
+    </Box>
   );
 }
 

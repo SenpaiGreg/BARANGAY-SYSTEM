@@ -21,12 +21,7 @@ function DiagnosticsPage() {
   });
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    runDiagnostics();
-  }, []);
-
   const runDiagnostics = async () => {
-    setLoading(true);
     const newTests = {};
 
     // Test 1: Simple backend connectivity
@@ -127,6 +122,11 @@ function DiagnosticsPage() {
     }));
     setLoading(false);
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    runDiagnostics();
+  }, []);
 
   const testCount = Object.keys(results.tests).length;
   const successCount = Object.values(results.tests).filter(
@@ -242,7 +242,7 @@ function DiagnosticsPage() {
 
         <Button
           variant="contained"
-          onClick={runDiagnostics}
+          onClick={() => { setLoading(true); runDiagnostics(); }}
           disabled={loading}
           sx={{ mt: 3 }}
         >
