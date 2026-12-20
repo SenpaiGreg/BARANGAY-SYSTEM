@@ -368,8 +368,9 @@ class BarangaySettings(models.Model):
     name = models.CharField(max_length=255, default="LOGO BARANGAY")
     description = models.TextField(blank=True, null=True, default="Profiling and Record Management System")
     email = models.EmailField(blank=True, null=True, default="barangaystonino@example.com")
-    phone = models.CharField(max_length=50, blank=True, null=True, default="+63 2 1234 5678")
+    phone = models.CharField(max_length=50, blank=True, null=True, default="8714-80-54")
     logo_base64 = models.TextField(blank=True, null=True)
+    officials = models.JSONField(default=dict, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

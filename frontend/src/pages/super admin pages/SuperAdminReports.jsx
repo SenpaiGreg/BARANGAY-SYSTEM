@@ -107,6 +107,7 @@ const CustomTooltip = ({ active, payload, label }) => {
         }}
       >
         <Typography
+          component="div"
           sx={{
             fontWeight: 700,
             fontSize: "0.85rem",

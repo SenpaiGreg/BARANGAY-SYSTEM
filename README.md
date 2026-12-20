@@ -65,6 +65,8 @@ npm run dev
 
 Open the local URL displayed by Vite (normally `http://localhost:5173`). Vite proxies `/api` to `http://127.0.0.1:8000` in development. The dependency lists are `backend/requirements.txt`, `frontend/package.json`, and `frontend/package-lock.json`; individual `npm install` commands are not needed for a fresh checkout.
 
+After signing in as Super Admin, enter the current barangay officials under **Settings → Barangay Information** and confirm with your password. These names are stored in the local database and used on certificates; the Punong Barangay name is required before printing.
+
 ## Checks
 
 Run the backend tests with `.\venv\Scripts\python.exe manage.py test api` from `backend`, and run `npm run build` from `frontend`. Keep `.env` files and database backups outside GitHub.

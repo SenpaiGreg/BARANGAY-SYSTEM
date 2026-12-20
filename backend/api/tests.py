@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from .models import (
     AuditLog,
+    BarangaySettings,
     Document,
     Household,
     HouseholdChangeRequest,
@@ -952,6 +953,45 @@ class HouseholdLifecycleAndDuplicateTests(TestCase):
 
 
 class SecurityHardeningTests(TestCase):
+    def test_certificate_officials_are_saved_with_password_and_audited(self):
+        url = '/api/settings/barangay/'
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertEqual(self.client.get(url, **auth_header(self.admin)).data['data']['officials'], {})
+        names = {
+            'punong_barangay': 'Barangay Official',
+            'punong_barangay_details': 'Committee on Peace & Order\nKatarungang Pambarangay',
+            'secretary': 'Office Secretary',
+            'secretary_details': '',
+        }
+        self.assertEqual(self.client.put(url, {'officials': names}, format='json', **auth_header(self.super_admin)).status_code, 400)
+        response = self.client.put(url, {
+            'officials': names, 'current_password': 'StrongPassword123!',
+        }, format='json', **auth_header(self.super_admin))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(url, **auth_header(self.admin)).data['data']['officials'], names)
+        log = AuditLog.objects.get(action='UPDATE BARANGAY SETTINGS')
+        self.assertEqual(log.details['original_data']['officials'], {})
+        self.assertEqual(log.details['resulting_data']['officials'], names)
+
+        updated = {**names, 'punong_barangay': 'New Barangay Official',
+                   'punong_barangay_details': 'New committee assignment'}
+        response = self.client.put(url, {
+            'officials': updated, 'current_password': 'StrongPassword123!',
+        }, format='json', **auth_header(self.super_admin))
+        self.assertEqual(response.status_code, 200)
+        latest = AuditLog.objects.filter(action='UPDATE BARANGAY SETTINGS').order_by('-id').first()
+        self.assertEqual(latest.actor, self.super_admin)
+        self.assertEqual(latest.details['original_data']['officials'], names)
+        self.assertEqual(latest.details['resulting_data']['officials'], updated)
+
+        with patch('api.views.log_audit_event', return_value=None):
+            rejected = self.client.put(url, {
+                'officials': {**updated, 'secretary': 'Another Secretary'},
+                'current_password': 'StrongPassword123!',
+            }, format='json', **auth_header(self.super_admin))
+        self.assertEqual(rejected.status_code, 503)
+        self.assertEqual(BarangaySettings.get_settings().officials, updated)
+
     def test_settings_require_password_and_audit_only_changes(self):
         sa = auth_header(self.super_admin)
         profile_url = '/api/user/me/update/'
@@ -1324,6 +1364,12 @@ class SecurityHardeningTests(TestCase):
         resident_id = res_create.data['resident']['id']
 
         # 1. Admin clicks Print Document -> creates 'prepared' document (NOT counted as issued)
+        for missing_purpose in ('', '   '):
+            rejected = self.client.post('/api/documents/log/', {
+                'resident_id': resident_id, 'document_type': 'certificate_of_indigency',
+                'purpose': missing_purpose,
+            }, format='json', **admin_hdr)
+            self.assertEqual(rejected.status_code, 400)
         prep_admin = self.client.post(
             '/api/documents/log/',
             {
@@ -1346,10 +1392,14 @@ class SecurityHardeningTests(TestCase):
             'document_type': 'certificate_of_indigency', 'purpose': 'School Requirement',
         }
         self.assertEqual(self.client.patch(edit_url, corrected, format='json', **other_admin_hdr).status_code, 403)
+        self.assertEqual(self.client.patch(edit_url, {**corrected, 'purpose': '  '}, format='json', **admin_hdr).status_code, 400)
         edited = self.client.patch(edit_url, corrected, format='json', **admin_hdr)
         self.assertEqual(edited.status_code, 200)
         self.assertEqual(edited.data['document']['control_number'], admin_ctrl)
         self.assertEqual(edited.data['document']['recipient_address'], 'Corrected Address')
+        purpose_change = AuditLog.objects.filter(action='UPDATE PREPARED DOCUMENT', target_id=admin_ctrl).latest('id')
+        self.assertEqual(purpose_change.details['original_data']['purpose'], 'Scholarship Application')
+        self.assertEqual(purpose_change.details['resulting_data']['purpose'], 'School Requirement')
 
         # Prepared documents are excluded from both dashboard summary and report document stats
         self.assertEqual(self.client.get('/api/stats/summary/', **admin_hdr).data['stats']['documents'], 0)
@@ -1383,6 +1433,8 @@ class SecurityHardeningTests(TestCase):
         self.assertIsNotNone(complete_admin.data['document']['completion_date'])
         self.assertEqual(self.client.get('/api/stats/summary/', **admin_hdr).data['stats']['documents'], 1)
         self.assertEqual(self.client.get('/api/stats/documents/', **sa_hdr).data['stats']['total_documents'], 1)
+        self.assertIn({'purpose': 'School Requirement', 'count': 1},
+                      self.client.get('/api/stats/documents/', **sa_hdr).data['stats']['document_purposes'])
 
         # Completed documents cannot be re-marked as unissued or re-completed
         self.assertEqual(

@@ -3750,13 +3750,17 @@ class BarangaySettingsView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
+        _, auth_err = require_auth(request)
+        if auth_err:
+            return auth_err
         settings = BarangaySettings.get_settings()
         data = {
             'name': settings.name,
             'description': settings.description,
             'email': settings.email,
             'phone': settings.phone,
-            'logo': settings.logo_base64
+            'logo': settings.logo_base64,
+            'officials': settings.officials or {},
         }
         return Response({'success': True, 'data': data}, status=status.HTTP_200_OK)
 
@@ -3768,44 +3772,62 @@ class BarangaySettingsView(APIView):
             return Response({'success': False, 'message': 'Current password is incorrect.'}, status=status.HTTP_400_BAD_REQUEST)
         
         settings = BarangaySettings.get_settings()
-        original_data = {key: getattr(settings, key) for key in ('name', 'description', 'email', 'phone')}
+        original_data = {key: getattr(settings, key) for key in ('name', 'description', 'email', 'phone', 'officials')}
         original_logo = settings.logo_base64
         
         settings.name = request.data.get('name', settings.name)
         settings.description = request.data.get('description', settings.description)
         settings.email = request.data.get('email', settings.email)
         settings.phone = request.data.get('phone', settings.phone)
+        if 'officials' in request.data:
+            submitted = request.data['officials']
+            name_keys = {'punong_barangay', 'sk_chairman', 'secretary', 'treasurer', *(f'kagawad_{n}' for n in range(1, 8))}
+            allowed = name_keys | {f'{key}_details' for key in name_keys}
+            if not isinstance(submitted, dict) or set(submitted) - allowed or any(
+                not isinstance(value, str) or len(value.strip()) > (600 if key.endswith('_details') else 120)
+                or (key.endswith('_details') and len(value.splitlines()) > 8)
+                for key, value in submitted.items()
+            ):
+                return Response({'success': False, 'message': 'Check official names and assignments (up to 8 lines per official).'}, status=status.HTTP_400_BAD_REQUEST)
+            settings.officials = {
+                key: value.strip() for key, value in submitted.items()
+                if value.strip() or key.endswith('_details')
+            }
         
         # update logo if provided
         logo = request.data.get('logo')
         if logo is not None:
             settings.logo_base64 = logo
 
-        settings.save()
-
         changed_fields = [key for key, old in original_data.items() if getattr(settings, key) != old]
         if original_logo != settings.logo_base64:
             changed_fields.append('logo')
-        if changed_fields:
-            log_audit_event(
-            action='UPDATE BARANGAY SETTINGS',
-            category='settings',
-            actor=current_user,
-            request=request,
-            target_name=settings.name,
-            details={
-                'changed_fields': changed_fields,
-                'original_data': {key: original_data[key] for key in changed_fields if key != 'logo'},
-                'resulting_data': {key: getattr(settings, key) for key in changed_fields if key != 'logo'},
-            }
-            )
+        try:
+            with transaction.atomic():
+                settings.save()
+                if changed_fields and not log_audit_event(
+                    action='UPDATE BARANGAY SETTINGS',
+                    category='settings',
+                    actor=current_user,
+                    request=request,
+                    target_name=settings.name,
+                    details={
+                        'changed_fields': changed_fields,
+                        'original_data': {key: original_data[key] for key in changed_fields if key != 'logo'},
+                        'resulting_data': {key: getattr(settings, key) for key in changed_fields if key != 'logo'},
+                    },
+                ):
+                    raise RuntimeError('Barangay settings audit record could not be saved.')
+        except RuntimeError:
+            return Response({'success': False, 'message': 'Changes were not saved. Please try again.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         data = {
             'name': settings.name,
             'description': settings.description,
             'email': settings.email,
             'phone': settings.phone,
-            'logo': settings.logo_base64
+            'logo': settings.logo_base64,
+            'officials': settings.officials or {},
         }
         
         return Response({'success': True, 'message': 'Barangay settings updated successfully', 'data': data}, status=status.HTTP_200_OK)
@@ -3834,7 +3856,7 @@ class DocumentLogView(APIView):
 
         resident_id = request.data.get('resident_id') or request.data.get('resident')
         document_type = (request.data.get('document_type') or '').strip()
-        purpose = (request.data.get('purpose') or '').strip()
+        purpose = str(request.data.get('purpose') or '').strip()
         custom_recipient_name = (request.data.get('recipient_name') or '').strip()
         custom_address = (request.data.get('address') or '').strip()
         civil_status = (request.data.get('civil_status') or '').strip()
@@ -3853,6 +3875,8 @@ class DocumentLogView(APIView):
 
         if not document_type:
             return Response({'success': False, 'message': 'Missing document type'}, status=status.HTTP_400_BAD_REQUEST)
+        if not purpose or len(purpose) > 150:
+            return Response({'success': False, 'message': 'Enter a purpose (up to 150 characters).'}, status=status.HTTP_400_BAD_REQUEST)
 
         resident = None
         if resident_id:
@@ -3877,7 +3901,7 @@ class DocumentLogView(APIView):
                 recipient_age=age,
                 paper_size=paper_size,
                 document_type=document_type,
-                purpose=purpose or 'General Requirement',
+                purpose=purpose,
                 or_number=or_number,
                 amount_paid=amount_paid,
                 status='prepared',
@@ -3954,6 +3978,9 @@ class DocumentPreparedEditView(APIView):
             return Response({'success': False, 'message': 'Recipient name and address are required'}, status=status.HTTP_400_BAD_REQUEST)
         if not document_type or paper_size not in ('A4', 'Short') or (age is not None and not 0 <= age <= 150):
             return Response({'success': False, 'message': 'Invalid document details'}, status=status.HTTP_400_BAD_REQUEST)
+        purpose = str(request.data.get('purpose') or '').strip()
+        if not purpose or len(purpose) > 150:
+            return Response({'success': False, 'message': 'Enter a purpose (up to 150 characters).'}, status=status.HTTP_400_BAD_REQUEST)
 
         resident_id = request.data.get('resident_id')
         resident = None
@@ -3963,6 +3990,7 @@ class DocumentPreparedEditView(APIView):
             except (ValueError, TypeError, Resident.DoesNotExist):
                 return Response({'success': False, 'message': 'Selected resident was not found or is archived'}, status=status.HTTP_400_BAD_REQUEST)
 
+        previous_purpose = document.purpose or ''
         document.resident = resident
         document.recipient_name = name
         document.recipient_address = address
@@ -3970,7 +3998,7 @@ class DocumentPreparedEditView(APIView):
         document.recipient_age = age
         document.paper_size = paper_size
         document.document_type = document_type
-        document.purpose = str(request.data.get('purpose') or '').strip() or 'General Requirement'
+        document.purpose = purpose
         document.or_number = str(request.data.get('or_number') or '').strip() or None
         document.amount_paid = str(request.data.get('amount_paid') or '').strip() or None
         document.save(update_fields=[
@@ -3980,7 +4008,13 @@ class DocumentPreparedEditView(APIView):
         log_audit_event(
             action='UPDATE PREPARED DOCUMENT', category='document', actor=current_user, request=request,
             target_name=document.recipient_name, target_id=document.control_number or str(document.id),
-            details={'control_number': document.control_number, 'document_status': 'prepared'},
+            details={
+                'control_number': document.control_number,
+                'document_status': 'prepared',
+                'purpose': document.purpose,
+                'original_data': {'purpose': previous_purpose} if previous_purpose != purpose else {},
+                'resulting_data': {'purpose': purpose} if previous_purpose != purpose else {},
+            },
         )
         return Response({'success': True, 'document': DocumentSerializer(document).data})
 
@@ -4002,6 +4036,8 @@ class DocumentCompleteView(APIView):
             return Response({'success': False, 'message': 'Only the preparer or a Super Admin can complete this document'}, status=status.HTTP_403_FORBIDDEN)
         if document.status != 'prepared':
             return Response({'success': False, 'message': 'Only prepared documents can be completed'}, status=status.HTTP_400_BAD_REQUEST)
+        if not (document.purpose or '').strip():
+            return Response({'success': False, 'message': 'Enter a purpose before issuing this document.'}, status=status.HTTP_400_BAD_REQUEST)
         document.status = 'completed'
         document.completion_date = timezone.now()
         document.save(update_fields=['status', 'completion_date'])
@@ -4097,6 +4133,7 @@ class DocumentRevokeView(APIView):
                 'control_number': document.control_number,
                 'document_type': format_document_type_label(document.document_type),
                 'revoke_reason': reason,
+                'purpose': document.purpose,
             },
         )
 

@@ -32,6 +32,8 @@ import TestLogo from "../../logo/LOGO BARANGAY.png";
 import { useBarangay } from "./BarangayContext";
 import UserProfileSettings from "../../components/UserProfileSettings";
 import API from "../../api/axiosConfig";
+import { OFFICIAL_FIELDS } from "../../components/documents/officialFields";
+import { officialDetailText } from "../../components/documents/officialDetails";
 
 const createImage = (url) =>
   new Promise((resolve, reject) => {
@@ -86,6 +88,7 @@ function SuperAdminSettings() {
   const [barangayPassword, setBarangayPassword] = useState("");
   const [showBarangayPassword, setShowBarangayPassword] = useState(false);
   const [editForm, setEditForm] = useState(barangayInfo);
+  const [expandedOfficial, setExpandedOfficial] = useState(null);
 
   const [backupOpen, setBackupOpen] = useState(false);
   const [backupPassword, setBackupPassword] = useState("");
@@ -152,6 +155,7 @@ function SuperAdminSettings() {
 
   const handleEditClick = () => {
     setEditForm(barangayInfo);
+    setExpandedOfficial(null);
     setBarangayError("");
     setBarangaySuccess("");
     setBarangayPassword("");
@@ -161,6 +165,7 @@ function SuperAdminSettings() {
 
   const handleCancelEdit = () => {
     setEditForm(barangayInfo);
+    setExpandedOfficial(null);
     setBarangayPassword("");
     setShowBarangayPassword(false);
     setBarangayError("");
@@ -535,7 +540,7 @@ function SuperAdminSettings() {
                     <TextField
                       fullWidth
                       name="phone"
-                      placeholder="+63 2 1234 5678"
+                      placeholder="8714-80-54"
                       value={editForm.phone}
                       onChange={handleEditChange}
                       variant="outlined"
@@ -543,6 +548,41 @@ function SuperAdminSettings() {
                       sx={roundedInputSx}
                     />
                   </Box>
+                  <Box sx={{ gridColumn: "1 / -1", mt: 1 }}>
+                    <Typography fontWeight={800} color="#9F423C">Officials on Certificates</Typography>
+                    <Typography variant="body2" color="text.secondary">Update an official's name or open their assignments to edit the certificate text.</Typography>
+                  </Box>
+                  {OFFICIAL_FIELDS.map(({ key, label }) => (
+                    <Box key={key} sx={{ p: 1.5, border: "1px solid #ead8d6", borderRadius: 2,
+                      bgcolor: expandedOfficial === key ? "#fffafa" : "#fff", minWidth: 0 }}>
+                      <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: "#334155", mb: 0.75 }}>{label}</Typography>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                        <TextField size="small" fullWidth aria-label={`${label} name`} value={editForm.officials?.[key] || ""}
+                          inputProps={{ maxLength: 120 }} sx={{ ...roundedInputSx, minWidth: 0 }}
+                          onChange={(event) => setEditForm((previous) => ({
+                            ...previous, officials: { ...previous.officials, [key]: event.target.value },
+                          }))} />
+                        <IconButton aria-label={`${expandedOfficial === key ? "Hide" : "Edit"} ${label} assignments`}
+                          aria-expanded={expandedOfficial === key} size="small"
+                          onClick={() => setExpandedOfficial(expandedOfficial === key ? null : key)}
+                          sx={{ width: 44, height: 44, flexShrink: 0, color: "#9F423C", border: "1px solid #ead8d6" }}>
+                          {expandedOfficial === key ? <CloseIcon fontSize="small" /> : <EditIcon fontSize="small" />}
+                        </IconButton>
+                      </Box>
+                      {expandedOfficial === key && (
+                        <Box sx={{ mt: 1.5 }}>
+                          <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: "#334155", mb: 0.75 }}>Assignments on certificates</Typography>
+                          <TextField size="small" fullWidth multiline minRows={3}
+                            helperText="Put each assignment on a separate line. Leave blank to show none."
+                            value={officialDetailText(editForm.officials, key)}
+                            inputProps={{ maxLength: 600 }} sx={roundedInputSx}
+                            onChange={(event) => setEditForm((previous) => ({
+                              ...previous, officials: { ...previous.officials, [`${key}_details`]: event.target.value },
+                            }))} />
+                        </Box>
+                      )}
+                    </Box>
+                  ))}
                 </Box>
 
                 {/* Dedicated Confirm Password & Save Changes Box */}
@@ -698,6 +738,24 @@ function SuperAdminSettings() {
                   <Typography sx={{ fontSize: "0.92rem", fontWeight: 600, color: "#0f172a", mt: 0.35 }}>
                     {barangayInfo.phone || "—"}
                   </Typography>
+                </Box>
+                <Box sx={{ gridColumn: "1 / -1", borderTop: "1px solid #ead8d6", pt: 2 }}>
+                  <Typography fontWeight={800} color="#9F423C" sx={{ mb: 1 }}>Officials on Certificates</Typography>
+                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5 }}>
+                    {OFFICIAL_FIELDS.map(({ key, label }) => (
+                      <Box key={key} sx={{ p: 1.5, border: "1px solid #ead8d6", borderRadius: 2, minWidth: 0 }}>
+                        <Typography variant="caption" sx={{ color: "#0f172a", fontWeight: 800 }}>
+                          {label}
+                        </Typography>
+                        <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{barangayInfo.officials?.[key] || "Not set"}</Typography>
+                        {officialDetailText(barangayInfo.officials, key) && (
+                          <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "pre-line", mt: 0.75, lineHeight: 1.5 }}>
+                            {officialDetailText(barangayInfo.officials, key)}
+                          </Typography>
+                        )}
+                      </Box>
+                    ))}
+                  </Box>
                 </Box>
               </Box>
             )}
@@ -895,7 +953,6 @@ function SuperAdminSettings() {
                 onKeyDown={(event) => {
                   if (event.key === "Enter") downloadBackup();
                 }}
-                helperText="This download is recorded in Audit Trails."
                 InputProps={{
                   startAdornment: (
                     <InputAdornment position="start">

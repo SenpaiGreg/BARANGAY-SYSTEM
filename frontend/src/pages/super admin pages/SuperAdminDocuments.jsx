@@ -48,6 +48,18 @@ const PURPOSE_OPTIONS = [
 ];
 
 function SuperAdminDocuments() {
+  const [officials, setOfficials] = useState({});
+  const [barangayPhone, setBarangayPhone] = useState('');
+  useEffect(() => {
+    let active = true;
+    API.get("/settings/barangay/")
+      .then((response) => { if (active) {
+        setOfficials(response.data?.data?.officials || {});
+        setBarangayPhone(response.data?.data?.phone || '');
+      } })
+      .catch(() => { if (active) setOfficials({}); });
+    return () => { active = false; };
+  }, []);
   const [documentType, setDocumentType] = useState("certificate_of_indigency");
   const [paperSize, setPaperSize] = useState("A4");
   const [residents, setResidents] = useState([]);
@@ -61,6 +73,7 @@ function SuperAdminDocuments() {
 
   // Document specific fields
   const [purpose, setPurpose] = useState("");
+  const [purposeAttempted, setPurposeAttempted] = useState(false);
 
   // UI States
   const [releaseDialogOpen, setReleaseDialogOpen] = useState(false);
@@ -117,6 +130,7 @@ function SuperAdminDocuments() {
     setCivilStatus("Single");
     setAge("");
     setPurpose("");
+    setPurposeAttempted(false);
     setIssuedMeta(null);
     clearTimeout(saveTimerRef.current);
     savedPrintDetailsRef.current = null;
@@ -191,7 +205,7 @@ function SuperAdminDocuments() {
   const handlePrint = useReactToPrint({
     contentRef: printRef,
     documentTitle: `Barangay_Document_${recipientName ? recipientName.replace(/\s+/g, "_") : "Form"}`,
-    pageStyle: `@page { size: ${paperSize === "Short" ? "letter" : "A4"} portrait; margin: 0; } html, body { height: 100vh; margin: 0 !important; padding: 0 !important; overflow: hidden; }`,
+    pageStyle: `@page { size: ${paperSize === "Short" ? "letter" : "A4"} portrait; margin: 0; } html, body { height: auto; margin: 0 !important; padding: 0 !important; overflow: visible; }`,
     onAfterPrint: () => {
       if (!issuedMetaRef.current?.completed && !issuedMetaRef.current?.revoked) {
         setReleaseDialogOpen(true);
@@ -215,13 +229,22 @@ function SuperAdminDocuments() {
     age: age === "" ? null : age,
     paper_size: paperSize,
     document_type: documentType,
-    purpose: purpose.trim() || "General Requirement",
+    purpose: purpose.trim(),
   }), [selectedResident?.id, recipientName, address, civilStatus, age, paperSize, documentType, purpose]);
 
   const handleTriggerPrint = async () => {
     if (preparingPrint || releaseDialogOpen) return;
+    if (["certificate_of_indigency", "certificate_of_residency"].includes(documentType) && !officials.punong_barangay) {
+      setSnackbar({ open: true, message: "Set the Punong Barangay name in Barangay Information before printing.", severity: "warning" });
+      return;
+    }
     if (!recipientName.trim() || !address.trim()) {
       setSnackbar({ open: true, message: "Recipient name and address are required before printing.", severity: "warning" });
+      return;
+    }
+    if (!purpose.trim()) {
+      setPurposeAttempted(true);
+      setSnackbar({ open: true, message: "Enter a purpose before printing.", severity: "warning" });
       return;
     }
     if (issuedMeta?.revoked) return;
@@ -255,7 +278,7 @@ function SuperAdminDocuments() {
     if (!issuedMeta?.id || issuedMeta.completed || issuedMeta.revoked || releaseDialogOpen) return;
     const details = printDetails();
     const snapshot = JSON.stringify(details);
-    if (snapshot === savedPrintDetailsRef.current || !details.recipient_name || !details.address) {
+    if (snapshot === savedPrintDetailsRef.current || !details.recipient_name || !details.address || !details.purpose) {
       return;
     }
     saveTimerRef.current = setTimeout(() => {
@@ -272,6 +295,7 @@ function SuperAdminDocuments() {
 
   const handleConfirmPrint = async () => {
     if (preparingPrint) return;
+    if (!purpose.trim()) { setPurposeAttempted(true); return; }
     setPreparingPrint(true);
     try {
       const res = await API.post("/documents/log/", printDetails());
@@ -612,17 +636,21 @@ function SuperAdminDocuments() {
 
             {/* Purpose */}
             <Typography variant="caption" sx={{ fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.5px", display: "block" }}>
-              Purpose
+              Purpose *
             </Typography>
 
             <Autocomplete
               freeSolo
               options={PURPOSE_OPTIONS}
               value={purpose}
-              onChange={(_, newValue) => setPurpose(newValue || "")}
-              onInputChange={(_, newInputValue) => setPurpose(newInputValue)}
+              onChange={(_, newValue) => { setPurpose(newValue || ""); if (newValue) setPurposeAttempted(false); }}
+              onInputChange={(_, newInputValue) => { setPurpose(newInputValue); if (newInputValue.trim()) setPurposeAttempted(false); }}
               renderInput={(params) => (
-                <TextField {...params} size="small" label="Purpose" placeholder="e.g. For Scholarship Application" />
+                <TextField {...params} size="small" label="Purpose" required
+                  inputProps={{ ...params.inputProps, maxLength: 150 }}
+                  error={purposeAttempted && !purpose.trim()}
+                  helperText={purposeAttempted && !purpose.trim() ? "Purpose is required." : ""}
+                  placeholder="e.g. For Scholarship Application" />
               )}
               fullWidth
             />
@@ -660,6 +688,8 @@ function SuperAdminDocuments() {
                 controlNumber={issuedMeta?.controlNumber || ""}
                 issuedBy={issuedMeta?.issuedBy || ""}
                 issuedAt={issuedMeta?.issuedAt || null}
+                officials={officials}
+                phone={barangayPhone}
               />
             )}
             {documentType === "certificate_of_residency" && (
@@ -671,6 +701,8 @@ function SuperAdminDocuments() {
                 controlNumber={issuedMeta?.controlNumber || ""}
                 issuedBy={issuedMeta?.issuedBy || ""}
                 issuedAt={issuedMeta?.issuedAt || null}
+                officials={officials}
+                phone={barangayPhone}
               />
             )}
             {!["certificate_of_indigency", "certificate_of_residency"].includes(documentType) && (

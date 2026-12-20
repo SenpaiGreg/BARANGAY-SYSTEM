@@ -1,6 +1,6 @@
 -- Barangay Sto. Nino Profiling and Record Management System
 -- PostgreSQL Schema-Only DDL (Empty Database Initialization)
--- Aligned with Django migrations: api 0001_initial .. 0032_alter_household_members
+-- Aligned with Django migrations: api 0001_initial .. 0034_barangay_contact_phone
 -- Contains NO resident records, user accounts, passwords, or session data.
 
 --
@@ -261,7 +261,8 @@ CREATE TABLE public.barangay_settings (
     email character varying(254),
     phone character varying(50),
     logo_base64 text,
-    updated_at timestamp with time zone NOT NULL
+    updated_at timestamp with time zone NOT NULL,
+    officials jsonb NOT NULL
 );
 
 

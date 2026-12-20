@@ -41,6 +41,9 @@ import AdminPanelSettingsOutlinedIcon from "@mui/icons-material/AdminPanelSettin
 import SecurityOutlinedIcon from "@mui/icons-material/SecurityOutlined";
 import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
 import API from "../../api/axiosConfig";
+import { getAuditStatus } from "./auditStatus";
+import { OFFICIAL_FIELDS } from "../../components/documents/officialFields";
+import { DEFAULT_OFFICIAL_DETAILS } from "../../components/documents/officialDetails";
 
 function SuperAdminTrails() {
   const [trails, setTrails] = useState([]);
@@ -280,12 +283,28 @@ function SuperAdminTrails() {
   };
 
   const getReviewRows = (trail) => {
-    const before = trail?.original_data && typeof trail.original_data === "object" ? trail.original_data : {};
-    const after = trail?.resulting_data && typeof trail.resulting_data === "object"
+    let before = trail?.original_data && typeof trail.original_data === "object" ? trail.original_data : {};
+    let after = trail?.resulting_data && typeof trail.resulting_data === "object"
       ? trail.resulting_data
       : (trail?.proposed_data && typeof trail.proposed_data === "object"
           ? { ...before, ...trail.proposed_data }
           : {});
+
+    const barangaySettingsChange = trail?.action === "UPDATE BARANGAY SETTINGS";
+    if (barangaySettingsChange && (before.officials || after.officials)) {
+      const flattenOfficials = (data) => {
+        const result = { ...data };
+        delete result.officials;
+        for (const { key } of OFFICIAL_FIELDS) {
+          result[`officials.${key}`] = data.officials?.[key] || "";
+          result[`officials.${key}_details`] = data.officials?.[`${key}_details`]
+            ?? DEFAULT_OFFICIAL_DETAILS[key].join("\n");
+        }
+        return result;
+      };
+      before = flattenOfficials(before);
+      after = flattenOfficials(after);
+    }
 
     const allKeys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)]));
     const excludedKeys = [
@@ -303,11 +322,18 @@ function SuperAdminTrails() {
       .filter((k) => !excludedKeys.includes(k) && isDisplayable(before[k]) && isDisplayable(after[k]))
       .map((key) => ({
         key,
-        label: fieldLabels[key] || key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        label: key.startsWith("officials.")
+          ? (() => {
+              const officialKey = key.slice("officials.".length).replace(/_details$/, "");
+              const title = OFFICIAL_FIELDS.find((field) => field.key === officialKey)?.label || officialKey;
+              return `${title} - ${key.endsWith("_details") ? "Assignments" : "Name"}`;
+            })()
+          : fieldLabels[key] || key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
         before: before[key],
         after: after[key],
         changed: formatValue(before[key], key) !== formatValue(after[key], key),
-      }));
+      }))
+      .filter((row) => !barangaySettingsChange || row.changed);
 
     const relationshipRows = [];
     if (Array.isArray(before.member_relationships) || Array.isArray(after.member_relationships)) {
@@ -390,9 +416,10 @@ function SuperAdminTrails() {
 
   const statusCounts = {
     all: trails.length,
-    approved: trails.filter((t) => ["approved", "completed"].includes(t.status?.toLowerCase())).length,
-    declined: trails.filter((t) => ["declined", "failed"].includes(t.status?.toLowerCase())).length,
-    pending: trails.filter((t) => t.status?.toLowerCase() === "pending").length,
+    approved: trails.filter((t) => ["APPROVED", "SUCCESS", "ISSUED"].includes(getAuditStatus(t).label)).length,
+    declined: trails.filter((t) => ["DECLINED", "FAILED"].includes(getAuditStatus(t).label)).length,
+    pending: trails.filter((t) => getAuditStatus(t).label === "PENDING").length,
+    document: trails.filter((t) => ["PREPARED", "NOT ISSUED", "REVOKED"].includes(getAuditStatus(t).label)).length,
   };
 
   const filteredTrails = trails.filter((item) => {
@@ -406,17 +433,18 @@ function SuperAdminTrails() {
     }
 
     if (activeStatus !== "all") {
-      const s = item.status?.toLowerCase();
-      if (activeStatus === "approved" && !["approved", "completed"].includes(s)) return false;
-      if (activeStatus === "declined" && !["declined", "failed"].includes(s)) return false;
-      if (activeStatus === "pending" && s !== "pending") return false;
+      const label = getAuditStatus(item).label;
+      if (activeStatus === "approved" && !["APPROVED", "SUCCESS", "ISSUED"].includes(label)) return false;
+      if (activeStatus === "declined" && !["DECLINED", "FAILED"].includes(label)) return false;
+      if (activeStatus === "pending" && label !== "PENDING") return false;
+      if (activeStatus === "document" && !["PREPARED", "NOT ISSUED", "REVOKED"].includes(label)) return false;
     }
 
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       const targetInfo = getSubjectTargetInfo(item);
       const searchable =
-        `${targetInfo.primary || ""} ${targetInfo.context || ""} ${item.resident_name || ""} ${item.target_name || ""} ${item.action || ""} ${item.status || ""} ${item.requested_by || ""} ${item.processed_by || ""} ${item.request_reason || ""} ${item.reason || ""} ${item.details?.purpose || ""} ${item.decision_reason || ""} ${item.request_ip || ""} ${item.processed_ip || ""}`.toLowerCase();
+        `${targetInfo.primary || ""} ${targetInfo.context || ""} ${item.resident_name || ""} ${item.target_name || ""} ${item.action || ""} ${item.status || ""} ${getAuditStatus(item).label} ${item.requested_by || ""} ${item.processed_by || ""} ${item.request_reason || ""} ${item.reason || ""} ${item.details?.purpose || ""} ${item.decision_reason || ""} ${item.request_ip || ""} ${item.processed_ip || ""}`.toLowerCase();
       if (!searchable.includes(q)) {
         return false;
       }
@@ -605,6 +633,9 @@ function SuperAdminTrails() {
         >
           <Tabs
             value={activeStatus}
+            variant="scrollable"
+            scrollButtons="auto"
+            allowScrollButtonsMobile
             onChange={(_, value) => {
               setActiveStatus(value);
               setPage(0);
@@ -619,6 +650,7 @@ function SuperAdminTrails() {
             <Tab label={`Approved / Done (${statusCounts.approved})`} value="approved" />
             <Tab label={`Declined / Failed (${statusCounts.declined})`} value="declined" />
             <Tab label={`Pending Review (${statusCounts.pending})`} value="pending" />
+            <Tab label={`Document Outcomes (${statusCounts.document})`} value="document" />
           </Tabs>
 
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems="center" flexWrap="wrap">
@@ -737,41 +769,7 @@ function SuperAdminTrails() {
                                              item.action?.includes("IMPORT") || 
                                              item.action?.includes("DOCUMENT");
                       
-                      let statusDisplay = (item.status || "completed").toUpperCase();
-                      let statusColor = "default";
-                      if (item.action?.includes("LOGIN")) {
-                        if (item.status === "failed") {
-                          statusDisplay = "FAILED";
-                          statusColor = "error";
-                        } else {
-                          statusDisplay = "SUCCESS";
-                          statusColor = "success";
-                        }
-                      } else if (item.action?.includes("DOCUMENT")) {
-                        const upperAct = item.action.toUpperCase();
-                        if (upperAct.includes("REVOKE")) {
-                          statusDisplay = "REVOKED";
-                          statusColor = "error";
-                        } else if (upperAct.includes("NOT ISSUED")) {
-                          statusDisplay = "NOT ISSUED";
-                          statusColor = "warning";
-                        } else if (upperAct.includes("PREPARE")) {
-                          statusDisplay = "PREPARED";
-                          statusColor = "info";
-                        } else {
-                          statusDisplay = "ISSUED";
-                          statusColor = "secondary";
-                        }
-                      } else if (["approved", "completed"].includes(item.status?.toLowerCase())) {
-                        statusDisplay = item.status === "approved" ? "APPROVED" : "SUCCESS";
-                        statusColor = "success";
-                      } else if (["declined", "failed"].includes(item.status?.toLowerCase())) {
-                        statusDisplay = item.status === "declined" ? "DECLINED" : "FAILED";
-                        statusColor = "error";
-                      } else if (item.status?.toLowerCase() === "pending") {
-                        statusDisplay = "PENDING";
-                        statusColor = "warning";
-                      }
+                      const { label: statusDisplay, color: statusColor } = getAuditStatus(item);
 
                       return (
                         <TableRow key={item.id} hover>
@@ -1003,9 +1001,15 @@ function SuperAdminTrails() {
                       selectedTrail.details?.restore_reason) || ""
                 ).trim();
                 const decisionReason = (selectedTrail.decision_reason || "").trim();
+                const documentPurpose = (selectedTrail.category === "document"
+                  ? selectedTrail.details?.purpose || "" : "").trim();
                 const isArchiveOrRestore =
                   selectedTrail.action?.toUpperCase().includes("ARCHIVE") ||
                   selectedTrail.action?.toUpperCase().includes("RESTORE");
+                const isRoutineDocumentOutcome = ["UPDATE PREPARED DOCUMENT", "DOCUMENT NOT ISSUED"]
+                  .includes(upperSelectedAct);
+                const showPrimaryReason = isIssueDocument ||
+                  (!isRoutineDocumentOutcome && Boolean(trailReason || isArchiveOrRestore));
                 const isTwoStep = Boolean(
                   selectedTrail.processed_by_user || selectedTrail.status === "pending"
                 );
@@ -1016,7 +1020,7 @@ function SuperAdminTrails() {
                   ? "Admin Request (Pending Approval)"
                   : `Direct Action (${actorRole || "System"})`;
                 const showReasonSection = Boolean(
-                  trailReason || decisionReason || isArchiveOrRestore || isIssueDocument
+                  showPrimaryReason || decisionReason || documentPurpose
                 );
 
                 return (
@@ -1136,7 +1140,7 @@ function SuperAdminTrails() {
                           Status
                         </Typography>
                         <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, color: "#000000", mt: 0.3, textTransform: "uppercase" }}>
-                          {selectedTrail.status || "Completed"}
+                          {getAuditStatus(selectedTrail).label}
                         </Typography>
                       </Box>
                     </Box>
@@ -1145,7 +1149,7 @@ function SuperAdminTrails() {
                       <>
                         <Divider sx={{ borderColor: "#ead8d6", mb: 1.5 }} />
                         <Stack spacing={1.5}>
-                          <Box>
+                          {showPrimaryReason && <Box>
                             <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: "#000000", mb: 0.75 }}>
                               {isIssueDocument ? "Purpose" : "Reason"}
                             </Typography>
@@ -1170,7 +1174,19 @@ function SuperAdminTrails() {
                                 {trailReason || (isIssueDocument ? "No purpose recorded." : "No reason recorded.")}
                               </Typography>
                             </Box>
-                          </Box>
+                          </Box>}
+
+                          {documentPurpose && !isIssueDocument && documentPurpose !== trailReason && (
+                            <Box>
+                              <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: "#000000", mb: 0.75 }}>
+                                Purpose
+                              </Typography>
+                              <Typography sx={{ bgcolor: "#fff", border: "1px solid #d7c7c5", borderRadius: 1.5,
+                                p: 1.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                                {documentPurpose}
+                              </Typography>
+                            </Box>
+                          )}
 
                           {decisionReason && (
                             <Box>
@@ -1411,7 +1427,7 @@ function SuperAdminTrails() {
                         <Typography variant="body2" sx={{ fontWeight: 700, color: "#333" }}>
                           {row.label}
                         </Typography>
-                        <Typography variant="body2" sx={{ color: "#555" }}>
+                        <Typography variant="body2" sx={{ color: "#555", whiteSpace: "pre-line", overflowWrap: "anywhere" }}>
                           {formatValue(row.before, row.key)}
                         </Typography>
                         <Typography
@@ -1419,6 +1435,8 @@ function SuperAdminTrails() {
                           sx={{
                             color: row.changed ? "#9F423C" : "#111",
                             fontWeight: row.changed ? 700 : 500,
+                            whiteSpace: "pre-line",
+                            overflowWrap: "anywhere",
                           }}
                         >
                           {formatValue(row.after, row.key)}
