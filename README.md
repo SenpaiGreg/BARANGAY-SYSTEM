@@ -1,6 +1,6 @@
 # Barangay Sto. Nino System
 
-React frontend, Django API, and PostgreSQL database. This document covers a local Windows setup; deployment needs its own host, HTTPS, and secret configuration.
+Barangay resident and household record management system built with React, Django, and PostgreSQL.
 
 ## Prerequisites
 
@@ -65,6 +65,6 @@ npm run dev
 
 Open the local URL displayed by Vite (normally `http://localhost:5173`). Vite proxies `/api` to `http://127.0.0.1:8000` in development. The dependency lists are `backend/requirements.txt`, `frontend/package.json`, and `frontend/package-lock.json`; individual `npm install` commands are not needed for a fresh checkout.
 
-## Checks and backups
+## Checks
 
-Run the backend tests with `.\venv\Scripts\python.exe manage.py test api` from `backend`, and run `npm run build` from `frontend`. See `BACKUP_AND_RESTORE.md` for database and configured media backup and restore procedures. Backups and `.env` files must stay outside GitHub.
+Run the backend tests with `.\venv\Scripts\python.exe manage.py test api` from `backend`, and run `npm run build` from `frontend`. Keep `.env` files and database backups outside GitHub.
