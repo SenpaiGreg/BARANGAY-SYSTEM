@@ -22,7 +22,7 @@ import SuperAdminDocuments from "./pages/super admin pages/SuperAdminDocuments";
 import SuperAdminRequest from "./pages/super admin pages/SuperAdminRequest";
 import SuperAdminReports from "./pages/super admin pages/SuperAdminReports";
 import SuperAdminAccount from "./pages/super admin pages/SuperAdminAccount";
-import SuperAdminTrials from "./pages/super admin pages/SuperAdminTrials";
+import SuperAdminTrails from "./pages/super admin pages/SuperAdminTrails";
 import SuperAdminSettings from "./pages/super admin pages/SuperAdminSettings";
 import SuperAdminArchive from "./pages/super admin pages/SuperAdminArchive";
 
@@ -34,8 +34,16 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Diagnostics Route - accessible for debugging */}
-        <Route path="/diagnostics" element={<DiagnosticsPage />} />
+        {/* Diagnostics Route - restricted to authenticated Super Admin only */}
+        <Route
+          path="/diagnostics"
+          element={
+            <ProtectedRoute
+              element={<DiagnosticsPage />}
+              requiredRole="super_admin"
+            />
+          }
+        />
 
         {/* Root redirect to login */}
         <Route path="/" element={<Navigate to="/login" replace />} />
@@ -62,7 +70,7 @@ function App() {
           <Route path="request" element={<SuperAdminRequest />} />
           <Route path="reports" element={<SuperAdminReports />} />
           <Route path="accounts" element={<SuperAdminAccount />} />
-          <Route path="audit-trails" element={<SuperAdminTrials />} />
+          <Route path="audit-trails" element={<SuperAdminTrails />} />
           <Route path="settings" element={<SuperAdminSettings />} />
           <Route path="archive" element={<SuperAdminArchive />} />
         </Route>

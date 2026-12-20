@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Box,
   Paper,
@@ -26,6 +26,7 @@ import {
   TablePagination,
   IconButton,
   Grid,
+  Tooltip,
 } from "@mui/material";
 import HistoryIcon from "@mui/icons-material/History";
 import SearchIcon from "@mui/icons-material/Search";
@@ -41,9 +42,10 @@ import SecurityOutlinedIcon from "@mui/icons-material/SecurityOutlined";
 import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
 import API from "../../api/axiosConfig";
 
-function SuperAdminTrials() {
+function SuperAdminTrails() {
   const [trails, setTrails] = useState([]);
   const [loading, setLoading] = useState(false);
+  const requestPending = useRef(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -54,7 +56,8 @@ function SuperAdminTrials() {
   const [rowsPerPage, setRowsPerPage] = useState(10);
 
   const fieldLabels = {
-    resident_no: "Resident No",
+    resident_no: "Resident No.",
+    household_no: "Household No.",
     username: "Username",
     first_name: "First Name",
     middle_name: "Middle Name",
@@ -67,25 +70,79 @@ function SuperAdminTrials() {
     gender: "Gender",
     civil_status: "Civil Status",
     address: "Address",
-    house_block_lot_no: "House / Block / Lot",
-    street_purok_sitio_subd: "Street / Purok / Sitio",
+    house_block_lot_no: "House / Block / Lot No.",
+    street_purok_sitio_subd: "Street / Purok / Sitio / Subd.",
     barangay: "Barangay",
     city_municipality: "City / Municipality",
     province: "Province",
+    provincial_house_block_lot_no: "Provincial House / Block / Lot",
+    provincial_street_purok_sitio_subd: "Provincial Street / Purok",
+    provincial_barangay: "Provincial Barangay",
+    provincial_city_municipality: "Provincial City / Municipality",
+    provincial_province: "Provincial Province",
     employment_status: "Employment Status",
-    contact_no: "Contact No",
+    contact_no: "Contact No.",
     place_of_birth: "Place of Birth",
     height: "Height",
     weight: "Weight",
     religion: "Religion",
-    educational_attainment: "Education",
+    educational_attainment: "Educational Attainment",
     life_status: "Life Status",
     sector: "Sector",
+    is_indigent: "Indigent",
+    tenure_type: "Housing Tenure",
+    household_role: "Household Role",
+    relationship_to_head: "Relationship to Household Head",
+    has_issued_sector_id: "Has Issued PWD / Solo Parent ID",
+    sector_id_issued_on: "ID Date Issued",
+    sector_id_expires_on: "ID Expiry / Renewal Date",
+    sector_id_lifetime: "Lifetime ID Validity",
+    status: "Status",
   };
 
-  const formatValue = (value) => {
+  const formatValue = (value, key = "") => {
     if (value === null || value === undefined || value === "") return "-";
+    if (Array.isArray(value)) {
+      const clean = value.filter(Boolean);
+      if (clean.length === 0) return "-";
+      if (key === "educational_attainment") {
+        const rank = [
+          "No Formal Schooling",
+          "Elementary",
+          "Elementary Level",
+          "Elementary Graduate",
+          "High School",
+          "Junior High School Level",
+          "Junior High School Graduate",
+          "Senior High School Level",
+          "Senior High School Graduate",
+          "Vocational Course",
+          "Vocational / TESDA",
+          "College/Course",
+          "College Level",
+          "College Graduate",
+          "Postgraduate Studies",
+          "Postgraduate / Master's / Doctorate",
+        ];
+        return clean.reduce((best, cur) => (rank.indexOf(cur) >= rank.indexOf(best) ? cur : best));
+      }
+      return clean.join(", ");
+    }
+    if (value === true || value === "true") return "Yes";
+    if (value === false || value === "false") return "No";
+    if (value === "Single Parent") return "Solo Parent";
+    if (key === "tenure_type") {
+      if (String(value).toLowerCase() === "rent") return "Rent";
+      if (String(value).toLowerCase() === "owned") return "Owned";
+    }
+    if (key === "household_role") {
+      if (String(value).toLowerCase() === "head") return "Head of the Family";
+      if (String(value).toLowerCase() === "member") return "Member";
+    }
     if (typeof value === "object") {
+      if (value.first_name || value.last_name) {
+        return `${value.first_name || ""} ${value.last_name || ""}`.trim() || "-";
+      }
       try {
         return JSON.stringify(value);
       } catch {
@@ -165,32 +222,129 @@ function SuperAdminTrials() {
   const formatRole = (role) => {
     if (!role) return "Admin";
     const r = String(role).toLowerCase().replace(/[\s_-]/g, "");
+    if (r === "unknown") return "Unknown";
     if (r.includes("super")) return "Super Admin";
     if (r.includes("admin")) return "Admin";
     return String(role);
+  };
+
+  const isPortalAuthAction = (action) => {
+    const act = (action || "").toUpperCase();
+    return act.includes("LOGIN") || act.includes("LOGOUT");
+  };
+
+  const getAuthAccountDisplay = (trail) => {
+    const userObj = trail?.requested_by_user;
+    const rawUsername = (
+      trail?.details?.username ||
+      trail?.details?.attempted_username ||
+      (userObj?.id ? userObj.username : "") ||
+      trail?.target_name ||
+      trail?.requested_by ||
+      ""
+    )
+      .trim()
+      .replace(/^@/, "");
+
+    const fullName = userObj?.id
+      ? `${userObj.first_name || ""} ${userObj.last_name || ""}`.trim()
+      : "";
+
+    if (fullName && rawUsername && fullName.toLowerCase() !== rawUsername.toLowerCase()) {
+      return `${fullName} (@${rawUsername})`;
+    }
+    if (fullName) return fullName;
+    if (rawUsername && !["unknown", "system"].includes(rawUsername.toLowerCase())) {
+      return `@${rawUsername}`;
+    }
+    return rawUsername || "Unknown Account";
+  };
+
+  const getSubjectTargetInfo = (trail) => {
+    const act = (trail?.action || "").toUpperCase();
+    if (isPortalAuthAction(act)) {
+      return {
+        primary: getAuthAccountDisplay(trail),
+        context: "System Portal",
+        refId: null,
+      };
+    }
+    return {
+      primary:
+        trail?.target_name ||
+        trail?.resident_name ||
+        (act.includes("EXPORT") ? "Resident Population Database" : "-"),
+      context: null,
+      refId: trail?.target_id || null,
+    };
   };
 
   const getReviewRows = (trail) => {
     const before = trail?.original_data && typeof trail.original_data === "object" ? trail.original_data : {};
     const after = trail?.resulting_data && typeof trail.resulting_data === "object"
       ? trail.resulting_data
-      : (trail?.proposed_data && typeof trail.proposed_data === "object" ? trail.proposed_data : {});
+      : (trail?.proposed_data && typeof trail.proposed_data === "object"
+          ? { ...before, ...trail.proposed_data }
+          : {});
 
     const allKeys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)]));
-    const excludedKeys = ["id", "password", "user_id", "household_id", "resident_id", "created_at", "updated_at", "profile_picture", "profile_picture_url"];
+    const excludedKeys = [
+      "id", "password", "user_id", "household_id", "resident_id",
+      "created_at", "updated_at", "profile_picture", "profile_picture_url",
+      "reason", "purok", "member_ids", "member_relationships", "members",
+      "household_head", "household_head_resident", "household_head_resident_id",
+      "sector_id", "is_archived", "archive_reason", "archived_at", "archived_by", "archive_approved_by",
+    ];
 
-    return allKeys
-      .filter((k) => !excludedKeys.includes(k) && typeof before[k] !== "object" && typeof after[k] !== "object")
+    const isDisplayable = (v) =>
+      v === null || v === undefined || Array.isArray(v) || typeof v !== "object";
+
+    const fieldRows = allKeys
+      .filter((k) => !excludedKeys.includes(k) && isDisplayable(before[k]) && isDisplayable(after[k]))
       .map((key) => ({
         key,
         label: fieldLabels[key] || key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
         before: before[key],
         after: after[key],
-        changed: formatValue(before[key]) !== formatValue(after[key]),
+        changed: formatValue(before[key], key) !== formatValue(after[key], key),
       }));
+
+    const relationshipRows = [];
+    if (Array.isArray(before.member_relationships) || Array.isArray(after.member_relationships)) {
+      const previous = new Map((before.member_relationships || []).map((member) => [String(member.resident_id), member]));
+      const resulting = new Map((after.member_relationships || []).map((member) => [String(member.resident_id), member]));
+      const names = new Map([...previous.values(), ...resulting.values()].map((member) => [
+        String(member.resident_id),
+        [member.resident?.first_name, member.resident?.middle_name, member.resident?.last_name].filter(Boolean).join(" ") || `Resident ${member.resident_id}`,
+      ]));
+      for (const id of new Set([...previous.keys(), ...resulting.keys()])) {
+        const beforeRole = previous.get(id)?.relationship || "-";
+        const afterRole = resulting.get(id)?.relationship || "-";
+        if (beforeRole !== afterRole || !before.member_relationships) {
+          relationshipRows.push({
+            key: `member-relationship-${id}`,
+            label: `${names.get(id)} - Relationship to Head`,
+            before: beforeRole,
+            after: afterRole,
+            changed: beforeRole !== afterRole,
+          });
+        }
+      }
+    }
+    if (before.household_head_resident?.id !== after.household_head_resident?.id &&
+        (before.household_head_resident || after.household_head_resident)) {
+      relationshipRows.unshift({
+        key: "household-head-change", label: "Household Head",
+        before: before.household_head_resident || "-",
+        after: after.household_head_resident || "-", changed: true,
+      });
+    }
+    return [...relationshipRows, ...fieldRows];
   };
 
   const fetchTrails = async () => {
+    if (requestPending.current) return;
+    requestPending.current = true;
     setLoading(true);
     try {
       const response = await API.get("/audit-trails/");
@@ -200,6 +354,7 @@ function SuperAdminTrials() {
     } catch (error) {
       console.error("Failed to fetch audit trails:", error);
     } finally {
+      requestPending.current = false;
       setLoading(false);
     }
   };
@@ -207,8 +362,8 @@ function SuperAdminTrials() {
   useEffect(() => {
     fetchTrails();
     const intervalId = setInterval(() => {
-      fetchTrails();
-    }, 30000);
+      if (!document.hidden) fetchTrails();
+    }, 120000);
     return () => clearInterval(intervalId);
   }, []);
 
@@ -259,8 +414,9 @@ function SuperAdminTrials() {
 
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
+      const targetInfo = getSubjectTargetInfo(item);
       const searchable =
-        `${item.resident_name || ""} ${item.target_name || ""} ${item.action || ""} ${item.status || ""} ${item.requested_by || ""} ${item.processed_by || ""} ${item.request_reason || ""} ${item.decision_reason || ""} ${item.request_ip || ""} ${item.processed_ip || ""}`.toLowerCase();
+        `${targetInfo.primary || ""} ${targetInfo.context || ""} ${item.resident_name || ""} ${item.target_name || ""} ${item.action || ""} ${item.status || ""} ${item.requested_by || ""} ${item.processed_by || ""} ${item.request_reason || ""} ${item.reason || ""} ${item.details?.purpose || ""} ${item.decision_reason || ""} ${item.request_ip || ""} ${item.processed_ip || ""}`.toLowerCase();
       if (!searchable.includes(q)) {
         return false;
       }
@@ -301,7 +457,7 @@ function SuperAdminTrials() {
       bg = "#fff3e0";
       color = "#e65100";
       border = "#ffcc80";
-    } else if (act.includes("ARCHIVE")) {
+    } else if (act.includes("ARCHIVE") || act.includes("REVOKE DOCUMENT")) {
       bg = "#ffebee";
       color = "#c62828";
       border = "#ef9a9a";
@@ -309,6 +465,14 @@ function SuperAdminTrials() {
       bg = "#e0f2f1";
       color = "#00695c";
       border = "#80cbc4";
+    } else if (act.includes("PREPARE DOCUMENT")) {
+      bg = "#e0f2fe";
+      color = "#0369a1";
+      border = "#7dd3fc";
+    } else if (act.includes("DOCUMENT NOT ISSUED")) {
+      bg = "#fffbeb";
+      color = "#b45309";
+      border = "#fcd34d";
     } else if (act.includes("ISSUE DOCUMENT")) {
       bg = "#f3e5f5";
       color = "#6a1b9a";
@@ -341,15 +505,19 @@ function SuperAdminTrials() {
           bgcolor: bg,
           color: color,
           px: 1.2,
-          py: 0.4,
+          py: 0.45,
           borderRadius: "6px",
           fontWeight: 700,
           fontSize: "0.72rem",
           textTransform: "uppercase",
           letterSpacing: "0.4px",
+          lineHeight: 1.35,
           display: "inline-block",
+          maxWidth: "100%",
+          boxSizing: "border-box",
           border: `1px solid ${border}`,
-          whiteSpace: "nowrap",
+          whiteSpace: "normal",
+          wordBreak: "break-word",
         }}
       >
         {act}
@@ -529,29 +697,33 @@ function SuperAdminTrials() {
       </Paper>
 
       {/* Table Container */}
-      <TableContainer component={Paper} sx={{ borderRadius: 2, boxShadow: "0 4px 12px rgba(0,0,0,0.05)" }}>
+      <Paper sx={{ borderRadius: 2, boxShadow: "0 4px 12px rgba(0,0,0,0.05)", overflow: "hidden" }}>
         {loading ? (
           <Box sx={{ display: "flex", justifyContent: "center", py: 8 }}>
             <CircularProgress sx={{ color: "#9F423C" }} />
           </Box>
         ) : (
           <>
-            <Table>
+            <TableContainer sx={{ width: "100%", overflowX: "auto" }}>
+            <Table sx={{ minWidth: 1350, tableLayout: "fixed" }}>
               <TableHead sx={{ bgcolor: "#f1f3f7" }}>
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 700 }}>Action</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Subject / Target</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>User & IP</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Approved By</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Date & Time</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
-                  <TableCell align="center" sx={{ fontWeight: 700 }}>Details</TableCell>
+                  <TableCell sx={{ fontWeight: 700, width: 265, pr: 3, whiteSpace: "nowrap" }}>Action</TableCell>
+                  <TableCell sx={{ fontWeight: 700, width: 210, pl: 1.5, whiteSpace: "nowrap" }}>Subject / Target</TableCell>
+                  <TableCell sx={{ fontWeight: 700, width: 210, whiteSpace: "nowrap" }}>
+                    {activeCategory === "document" ? "Purpose / Reason" : "Reason / Purpose"}
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 700, width: 180, whiteSpace: "nowrap" }}>User & IP</TableCell>
+                  <TableCell sx={{ fontWeight: 700, width: 135, whiteSpace: "nowrap" }}>Approved By</TableCell>
+                  <TableCell sx={{ fontWeight: 700, width: 145, whiteSpace: "nowrap" }}>Date & Time</TableCell>
+                  <TableCell sx={{ fontWeight: 700, width: 120, whiteSpace: "nowrap" }}>Status</TableCell>
+                  <TableCell align="center" sx={{ fontWeight: 700, width: 85, whiteSpace: "nowrap" }}>Details</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {filteredTrails.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} align="center" sx={{ py: 6, color: "#777" }}>
+                    <TableCell colSpan={8} align="center" sx={{ py: 6, color: "#777" }}>
                       No audit records found matching the selected filter criteria.
                     </TableCell>
                   </TableRow>
@@ -576,8 +748,20 @@ function SuperAdminTrials() {
                           statusColor = "success";
                         }
                       } else if (item.action?.includes("DOCUMENT")) {
-                        statusDisplay = "ISSUED";
-                        statusColor = "secondary";
+                        const upperAct = item.action.toUpperCase();
+                        if (upperAct.includes("REVOKE")) {
+                          statusDisplay = "REVOKED";
+                          statusColor = "error";
+                        } else if (upperAct.includes("NOT ISSUED")) {
+                          statusDisplay = "NOT ISSUED";
+                          statusColor = "warning";
+                        } else if (upperAct.includes("PREPARE")) {
+                          statusDisplay = "PREPARED";
+                          statusColor = "info";
+                        } else {
+                          statusDisplay = "ISSUED";
+                          statusColor = "secondary";
+                        }
                       } else if (["approved", "completed"].includes(item.status?.toLowerCase())) {
                         statusDisplay = item.status === "approved" ? "APPROVED" : "SUCCESS";
                         statusColor = "success";
@@ -591,22 +775,69 @@ function SuperAdminTrials() {
 
                       return (
                         <TableRow key={item.id} hover>
-                          <TableCell>
+                          <TableCell sx={{ pr: 3 }}>
                             {getActionBadge(item.action)}
                           </TableCell>
-                          <TableCell sx={{ fontWeight: 600 }}>
-                            <Typography variant="body2" sx={{ fontWeight: 700, color: "#333" }}>
-                              {item.action?.includes("LOGIN")
-                                ? "System Portal"
-                                : item.action?.includes("EXPORT")
-                                ? "Resident Database"
-                                : item.target_name || item.resident_name || "-"}
-                            </Typography>
-                            {item.target_id && !item.action?.includes("LOGIN") && (
-                              <Typography variant="caption" sx={{ color: "#777" }}>
-                                Ref: {item.target_id}
-                              </Typography>
-                            )}
+                          <TableCell sx={{ fontWeight: 600, pl: 1.5 }}>
+                            {(() => {
+                              const targetInfo = getSubjectTargetInfo(item);
+                              return (
+                                <>
+                                  <Typography variant="body2" sx={{ fontWeight: 700, color: "#333" }}>
+                                    {targetInfo.primary}
+                                  </Typography>
+                                  {targetInfo.context && (
+                                    <Typography variant="caption" sx={{ color: "#777", display: "block" }}>
+                                      {targetInfo.context}
+                                    </Typography>
+                                  )}
+                                  {targetInfo.refId && (
+                                    <Typography variant="caption" sx={{ color: "#777", display: "block" }}>
+                                      Ref: {targetInfo.refId}
+                                    </Typography>
+                                  )}
+                                </>
+                              );
+                            })()}
+                          </TableCell>
+                          <TableCell sx={{ maxWidth: 220 }}>
+                            {(() => {
+                              const upperAct = (item.action || "").toUpperCase();
+                              const isPurposeAction = upperAct === "ISSUE DOCUMENT" || upperAct === "PREPARE DOCUMENT";
+                              const reasonText = (
+                                (isPurposeAction
+                                  ? item.details?.purpose || item.request_reason || item.reason
+                                  : item.request_reason ||
+                                    item.reason ||
+                                    item.details?.archive_reason ||
+                                    item.details?.restore_reason ||
+                                    item.details?.purpose) || ""
+                              ).trim();
+                              if (!reasonText) {
+                                return (
+                                  <Typography variant="body2" sx={{ color: "#94a3b8" }}>
+                                    —
+                                  </Typography>
+                                );
+                              }
+                              return (
+                                <Tooltip title={reasonText} arrow placement="top-start">
+                                  <Typography
+                                    variant="body2"
+                                    sx={{
+                                      color: "#111",
+                                      fontWeight: 500,
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                      whiteSpace: "nowrap",
+                                      maxWidth: 210,
+                                    }}
+                                  >
+                                    {reasonText}
+                                  </Typography>
+                                </Tooltip>
+                              );
+                            })()}
                           </TableCell>
                           <TableCell>
                             <Stack direction="row" spacing={1} alignItems="center">
@@ -716,6 +947,7 @@ function SuperAdminTrials() {
                 )}
               </TableBody>
             </Table>
+            </TableContainer>
             {filteredTrails.length > 0 && (
               <TablePagination
                 rowsPerPageOptions={[5, 10, 25, 50]}
@@ -732,7 +964,7 @@ function SuperAdminTrials() {
             )}
           </>
         )}
-      </TableContainer>
+      </Paper>
 
       {/* Tailored Audit Review Modal Dialog */}
       <Dialog
@@ -743,7 +975,7 @@ function SuperAdminTrials() {
       >
         <DialogTitle sx={{ pb: 1, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <Box>
-            <Typography variant="h6" sx={{ fontWeight: 800, color: "#9F423C" }}>
+            <Typography variant="h6" sx={{ fontWeight: 800, color: "#000000" }}>
               Audit Record Review
             </Typography>
             <Typography variant="caption" sx={{ color: "#666" }}>
@@ -754,138 +986,280 @@ function SuperAdminTrials() {
             <CloseIcon />
           </IconButton>
         </DialogTitle>
-        <DialogContent dividers>
+        <DialogContent dividers sx={{ py: 2.5, px: { xs: 2, sm: 3 } }}>
           {selectedTrail && (
             <Stack spacing={2.5}>
-              {/* Card 1: User & System Information */}
-              <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
-                <Stack direction={{ xs: "column", sm: selectedTrail.processed_by_user || selectedTrail.status === "pending" ? "row" : "column" }} spacing={2}>
-                  {/* User Box */}
-                  <Box sx={{ flex: 1, p: 1.5, bgcolor: "#fafafa", borderRadius: 1.5 }}>
-                    <Typography variant="caption" sx={{ color: "#666", fontWeight: 700, textTransform: "uppercase" }}>
-                      User / Initiator
-                    </Typography>
-                    <Stack
-                      direction="row"
-                      spacing={1.5}
-                      alignItems="center"
-                      sx={{ mt: 1, mb: 1.5 }}
+              {/* Top Audit Summary & Reason Card (Unified Archive Style) */}
+              {(() => {
+                const upperSelectedAct = (selectedTrail.action || "").toUpperCase();
+                const isIssueDocument =
+                  upperSelectedAct === "ISSUE DOCUMENT" || upperSelectedAct === "PREPARE DOCUMENT";
+                const trailReason = (
+                  (isIssueDocument
+                    ? selectedTrail.details?.purpose || selectedTrail.request_reason || selectedTrail.reason
+                    : selectedTrail.request_reason ||
+                      selectedTrail.reason ||
+                      selectedTrail.details?.archive_reason ||
+                      selectedTrail.details?.restore_reason) || ""
+                ).trim();
+                const decisionReason = (selectedTrail.decision_reason || "").trim();
+                const isArchiveOrRestore =
+                  selectedTrail.action?.toUpperCase().includes("ARCHIVE") ||
+                  selectedTrail.action?.toUpperCase().includes("RESTORE");
+                const isTwoStep = Boolean(
+                  selectedTrail.processed_by_user || selectedTrail.status === "pending"
+                );
+                const actorRole = formatRole(selectedTrail.requested_by_user?.role);
+                const actionMethod = selectedTrail.processed_by_user
+                  ? `Admin Request (${(selectedTrail.status || "Processed").replace(/^\w/, (c) => c.toUpperCase())})`
+                  : selectedTrail.status === "pending"
+                  ? "Admin Request (Pending Approval)"
+                  : `Direct Action (${actorRole || "System"})`;
+                const showReasonSection = Boolean(
+                  trailReason || decisionReason || isArchiveOrRestore || isIssueDocument
+                );
+
+                return (
+                  <Box
+                    sx={{
+                      bgcolor: "#fbf7f6",
+                      border: "1px solid #ead8d6",
+                      borderRadius: 2,
+                      p: 2,
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        display: "grid",
+                        gridTemplateColumns: {
+                          xs: "1fr",
+                          sm: "1fr 1fr",
+                          md: "1fr 1fr 1fr",
+                        },
+                        gap: 2,
+                        mb: showReasonSection ? 2 : 0,
+                      }}
                     >
-                      <Avatar
-                        src={selectedTrail.requested_by_user?.profile_picture_url || ""}
-                        sx={{ bgcolor: "#9F423C" }}
-                      >
-                        {getInitials(selectedTrail.requested_by_user)}
-                      </Avatar>
+                      {/* Performed By / Initiator */}
                       <Box>
-                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                          {getDisplayName(selectedTrail.requested_by_user) || selectedTrail.requested_by}
+                        <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, color: "#555" }}>
+                          {isTwoStep ? "Requested / Performed By" : "Performed By"}
                         </Typography>
-                        <Typography variant="caption" sx={{ color: "#666" }}>
-                          @{selectedTrail.requested_by_user?.username || selectedTrail.requested_by} • {formatRole(selectedTrail.requested_by_user?.role)}
+                        <Typography sx={{ fontSize: "0.92rem", fontWeight: 700, color: "#000000", mt: 0.3 }}>
+                          {getDisplayName(selectedTrail.requested_by_user) || selectedTrail.requested_by || "System"}
+                        </Typography>
+                        <Typography sx={{ fontSize: "0.75rem", color: "#444" }}>
+                          {actorRole}
+                          {selectedTrail.request_ip ? ` • IP: ${selectedTrail.request_ip}` : ""}
                         </Typography>
                       </Box>
-                    </Stack>
-                    <Divider sx={{ my: 1 }} />
-                    <Stack spacing={0.5}>
-                      <Typography variant="caption" sx={{ color: "#555", display: "flex", alignItems: "center", gap: 0.8 }}>
-                        <AccessTimeIcon sx={{ fontSize: 16, color: "#888" }} />
-                        <strong>Timestamp:</strong> {formatDateTime(selectedTrail.created_at)}
-                      </Typography>
-                      <Typography variant="caption" sx={{ color: "#555", display: "flex", alignItems: "center", gap: 0.8 }}>
-                        <LanguageIcon sx={{ fontSize: 16, color: "#888" }} />
-                        <strong>Network IP:</strong> {selectedTrail.request_ip || "127.0.0.1"}
-                      </Typography>
-                    </Stack>
-                  </Box>
 
-                  {/* Reviewer / Approver Box (only for 2-step requests) */}
-                  {(selectedTrail.processed_by_user || selectedTrail.status === "pending") && (
-                    <Box sx={{ flex: 1, p: 1.5, bgcolor: "#fafafa", borderRadius: 1.5 }}>
-                      <Typography variant="caption" sx={{ color: "#666", fontWeight: 700, textTransform: "uppercase" }}>
-                        Approving Super Admin
-                      </Typography>
-                      {selectedTrail.processed_by_user ? (
-                        <>
-                          <Stack
-                            direction="row"
-                            spacing={1.5}
-                            alignItems="center"
-                            sx={{ mt: 1, mb: 1.5 }}
-                          >
-                            <Avatar
-                              src={selectedTrail.processed_by_user?.profile_picture_url || ""}
-                              sx={{ bgcolor: "#1976d2" }}
-                            >
-                              {getInitials(selectedTrail.processed_by_user)}
-                            </Avatar>
-                            <Box>
-                              <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                      {/* Approved By (shown beside Performed By for Admin requests) */}
+                      {isTwoStep && (
+                        <Box>
+                          <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, color: "#555" }}>
+                            Approved By
+                          </Typography>
+                          {selectedTrail.processed_by_user ? (
+                            <>
+                              <Typography sx={{ fontSize: "0.92rem", fontWeight: 700, color: "#000000", mt: 0.3 }}>
                                 {getDisplayName(selectedTrail.processed_by_user)}
                               </Typography>
-                              <Typography variant="caption" sx={{ color: "#666" }}>
-                                @{selectedTrail.processed_by_user?.username || selectedTrail.processed_by} • Super Admin
+                              <Typography sx={{ fontSize: "0.75rem", color: "#444" }}>
+                                Super Admin
+                                {selectedTrail.processed_ip ? ` • IP: ${selectedTrail.processed_ip}` : ""}
+                              </Typography>
+                            </>
+                          ) : (
+                            <Typography sx={{ fontSize: "0.88rem", fontWeight: 600, color: "#777", fontStyle: "italic", mt: 0.3 }}>
+                              Pending Super Admin Review
+                            </Typography>
+                          )}
+                        </Box>
+                      )}
+
+                      {/* Date & Time */}
+                      <Box>
+                        <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, color: "#555" }}>
+                          Date &amp; Time
+                        </Typography>
+                        <Typography sx={{ fontSize: "0.92rem", fontWeight: 700, color: "#000000", mt: 0.3 }}>
+                          {formatDateTime(selectedTrail.created_at)}
+                        </Typography>
+                        {selectedTrail.processed_by_user && selectedTrail.processed_at && (
+                          <Typography sx={{ fontSize: "0.75rem", color: "#444" }}>
+                            Processed: {formatDateTime(selectedTrail.processed_at)}
+                          </Typography>
+                        )}
+                      </Box>
+
+                      {/* Action Method */}
+                      <Box>
+                        <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, color: "#555" }}>
+                          Action Method
+                        </Typography>
+                        <Typography sx={{ fontSize: "0.88rem", fontWeight: 600, color: "#000000", mt: 0.3 }}>
+                          {actionMethod}
+                        </Typography>
+                      </Box>
+
+                      {/* Target / Subject */}
+                      <Box>
+                        <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, color: "#555" }}>
+                          Subject / Target
+                        </Typography>
+                        {(() => {
+                          const selectedTargetInfo = getSubjectTargetInfo(selectedTrail);
+                          return (
+                            <>
+                              <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, color: "#000000", mt: 0.3 }}>
+                                {selectedTargetInfo.primary}
+                              </Typography>
+                              {selectedTargetInfo.context && (
+                                <Typography sx={{ fontSize: "0.75rem", color: "#444" }}>
+                                  {selectedTargetInfo.context}
+                                </Typography>
+                              )}
+                              {selectedTargetInfo.refId && (
+                                <Typography sx={{ fontSize: "0.75rem", color: "#444" }}>
+                                  Ref: {selectedTargetInfo.refId}
+                                </Typography>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </Box>
+
+                      {/* Status */}
+                      <Box>
+                        <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, color: "#555" }}>
+                          Status
+                        </Typography>
+                        <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, color: "#000000", mt: 0.3, textTransform: "uppercase" }}>
+                          {selectedTrail.status || "Completed"}
+                        </Typography>
+                      </Box>
+                    </Box>
+
+                    {showReasonSection && (
+                      <>
+                        <Divider sx={{ borderColor: "#ead8d6", mb: 1.5 }} />
+                        <Stack spacing={1.5}>
+                          <Box>
+                            <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: "#000000", mb: 0.75 }}>
+                              {isIssueDocument ? "Purpose" : "Reason"}
+                            </Typography>
+                            <Box
+                              sx={{
+                                bgcolor: "#ffffff",
+                                border: "1px solid #d7c7c5",
+                                borderRadius: 1.5,
+                                p: 1.5,
+                                minHeight: 54,
+                              }}
+                            >
+                              <Typography
+                                sx={{
+                                  fontSize: "0.92rem",
+                                  color: trailReason ? "#000000" : "#555555",
+                                  fontStyle: trailReason ? "normal" : "italic",
+                                  whiteSpace: "pre-wrap",
+                                  wordBreak: "break-word",
+                                }}
+                              >
+                                {trailReason || (isIssueDocument ? "No purpose recorded." : "No reason recorded.")}
                               </Typography>
                             </Box>
-                          </Stack>
-                          <Divider sx={{ my: 1 }} />
-                          <Stack spacing={0.5}>
-                            <Typography variant="caption" sx={{ color: "#555", display: "flex", alignItems: "center", gap: 0.8 }}>
-                              <AccessTimeIcon sx={{ fontSize: 16, color: "#888" }} />
-                              <strong>Approved Date:</strong> {formatDateTime(selectedTrail.processed_at)}
-                            </Typography>
-                            <Typography variant="caption" sx={{ color: "#555", display: "flex", alignItems: "center", gap: 0.8 }}>
-                              <LanguageIcon sx={{ fontSize: 16, color: "#888" }} />
-                              <strong>Approver IP:</strong> {selectedTrail.processed_ip || "127.0.0.1"}
-                            </Typography>
-                          </Stack>
-                        </>
-                      ) : (
-                        <Typography
-                          variant="body2"
-                          sx={{ mt: 2, color: "#888", fontStyle: "italic" }}
-                        >
-                          Pending Super Admin review
-                        </Typography>
-                      )}
-                    </Box>
-                  )}
-                </Stack>
-              </Paper>
+                          </Box>
+
+                          {decisionReason && (
+                            <Box>
+                              <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: "#000000", mb: 0.75 }}>
+                                Approver Decision / Remarks
+                              </Typography>
+                              <Box
+                                sx={{
+                                  bgcolor: "#ffffff",
+                                  border: "1px solid #d7c7c5",
+                                  borderRadius: 1.5,
+                                  p: 1.5,
+                                  minHeight: 48,
+                                }}
+                              >
+                                <Typography
+                                  sx={{
+                                    fontSize: "0.92rem",
+                                    color: "#000000",
+                                    whiteSpace: "pre-wrap",
+                                    wordBreak: "break-word",
+                                  }}
+                                >
+                                  {decisionReason}
+                                </Typography>
+                              </Box>
+                            </Box>
+                          )}
+                        </Stack>
+                      </>
+                    )}
+                  </Box>
+                );
+              })()}
 
               {/* Card 2: DEDICATED AUTHENTICATION / LOGIN DETAILS */}
-              {(selectedTrail.action?.includes("LOGIN") || selectedTrail.action?.includes("LOGOUT") || selectedTrail.action?.includes("PASSWORD CHANGE")) && (
+              {(selectedTrail.action?.includes("LOGIN") || selectedTrail.action?.includes("LOGOUT") || selectedTrail.action?.includes("PASSWORD CHANGE") || selectedTrail.action?.includes("ACCOUNT SETUP")) && (
                 <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: selectedTrail.status === "failed" ? "#fff5f5" : "#f0fdf4", borderColor: selectedTrail.status === "failed" ? "#fecaca" : "#bbf7d0" }}>
                   <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1.5, color: selectedTrail.status === "failed" ? "#b91c1c" : "#15803d" }}>
-                    Authentication & Login Details
+                    Authentication & Session Details
                   </Typography>
                   <Stack spacing={1.5}>
                     <Box>
-                      <Typography variant="caption" sx={{ color: "#666", display: "block", fontWeight: 600 }}>Attempted Username</Typography>
+                      <Typography variant="caption" sx={{ color: "#666", display: "block", fontWeight: 600 }}>
+                        {selectedTrail.status === "failed" ? "Attempted Account" : "Account"}
+                      </Typography>
                       <Typography variant="body2" sx={{ fontWeight: 700, color: "#222" }}>
-                        @{selectedTrail.details?.username || selectedTrail.details?.attempted_username || selectedTrail.target_name || selectedTrail.requested_by}
+                        {getAuthAccountDisplay(selectedTrail)}
                       </Typography>
                     </Box>
+                    {isPortalAuthAction(selectedTrail.action) && (
+                      <Box>
+                        <Typography variant="caption" sx={{ color: "#666", display: "block", fontWeight: 600 }}>Access Location</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 700, color: "#222" }}>System Portal</Typography>
+                      </Box>
+                    )}
                     <Box>
                       <Typography variant="caption" sx={{ color: "#666", display: "block", fontWeight: 600 }}>Authentication Result</Typography>
                       <Typography variant="body2" sx={{ fontWeight: 700, color: selectedTrail.status === "failed" ? "#dc2626" : "#16a34a" }}>
-                        {selectedTrail.status === "failed" ? "Failed Login Attempt" : "Successful Login"}
+                        {(() => {
+                          const act = (selectedTrail.action || "").toUpperCase();
+                          if (selectedTrail.status === "failed") {
+                            return act.includes("LOCKOUT") ? "Blocked by Login Cooldown" : "Failed Login Attempt";
+                          }
+                          if (act.includes("LOGOUT")) return "Signed Out";
+                          if (act.includes("ACCOUNT SETUP")) return "Initial Password Setup Completed";
+                          if (act.includes("PASSWORD CHANGE")) return "Password Updated";
+                          return "Successful Login";
+                        })()}
                       </Typography>
                     </Box>
                     <Box>
                       <Typography variant="caption" sx={{ color: "#666", display: "block", fontWeight: 600 }}>User Role</Typography>
                       <Typography variant="body2" sx={{ fontWeight: 700, color: "#4338ca" }}>
-                        {formatRole(selectedTrail.requested_by_user?.role || selectedTrail.details?.role || "Admin")}
+                        {formatRole(selectedTrail.details?.role || selectedTrail.requested_by_user?.role || (selectedTrail.status === "failed" ? "Unknown" : "Admin"))}
                       </Typography>
                     </Box>
                     <Box>
                       <Typography variant="caption" sx={{ color: "#666", display: "block", fontWeight: 600 }}>Client Network IP</Typography>
                       <Typography variant="body2" sx={{ fontWeight: 700, color: "#222" }}>{selectedTrail.request_ip || "127.0.0.1"}</Typography>
                     </Box>
-                    {selectedTrail.reason && (
+                    {(selectedTrail.request_reason || selectedTrail.reason) && (
                       <Box>
-                        <Typography variant="caption" sx={{ color: "#666", display: "block", fontWeight: 600 }}>Failure Reason</Typography>
-                        <Typography variant="body2" sx={{ color: "#dc2626", fontWeight: 700 }}>{selectedTrail.reason}</Typography>
+                        <Typography variant="caption" sx={{ color: "#666", display: "block", fontWeight: 600 }}>
+                          {selectedTrail.status === "failed" ? "Failure Reason" : "Session Note"}
+                        </Typography>
+                        <Typography variant="body2" sx={{ color: selectedTrail.status === "failed" ? "#dc2626" : "#222", fontWeight: 700 }}>
+                          {selectedTrail.request_reason || selectedTrail.reason}
+                        </Typography>
                       </Box>
                     )}
                   </Stack>
@@ -957,7 +1331,7 @@ function SuperAdminTrials() {
               )}
 
               {/* Card 5: DEDICATED ACCOUNT & SETTINGS DETAILS */}
-              {(["account", "settings"].includes(selectedTrail.category || selectedTrail.type) || selectedTrail.action?.includes("ACCOUNT") || selectedTrail.action?.includes("ROLE") || selectedTrail.action?.includes("PASSWORD") || selectedTrail.action?.includes("SETTINGS") || selectedTrail.action?.includes("PROFILE")) && !selectedTrail.action?.includes("LOGIN") && (
+              {(["account", "settings"].includes(selectedTrail.category || selectedTrail.type) || selectedTrail.action?.includes("ACCOUNT") || selectedTrail.action?.includes("ROLE") || selectedTrail.action?.includes("PASSWORD") || selectedTrail.action?.includes("SETTINGS") || selectedTrail.action?.includes("PROFILE")) && !selectedTrail.action?.includes("LOGIN") && !selectedTrail.action?.includes("LOGOUT") && !selectedTrail.action?.includes("PASSWORD CHANGE") && !selectedTrail.action?.includes("ACCOUNT SETUP") && (
                 <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: "#f5f3ff", borderColor: "#c4b5fd" }}>
                   <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1.5, color: "#4c1d95" }}>
                     Account & Profile Operation Details
@@ -996,7 +1370,7 @@ function SuperAdminTrials() {
               {/* Card 6: Profile & Census Data Comparison Table (for updates) */}
               {getReviewRows(selectedTrail).length > 0 && !selectedTrail.action?.includes("LOGIN") && (
                 <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1.5, color: "#9F423C" }}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1.5, color: "#000000" }}>
                     Data Changes & Profile Comparison
                   </Typography>
                   <Box
@@ -1038,7 +1412,7 @@ function SuperAdminTrials() {
                           {row.label}
                         </Typography>
                         <Typography variant="body2" sx={{ color: "#555" }}>
-                          {formatValue(row.before)}
+                          {formatValue(row.before, row.key)}
                         </Typography>
                         <Typography
                           variant="body2"
@@ -1047,7 +1421,7 @@ function SuperAdminTrials() {
                             fontWeight: row.changed ? 700 : 500,
                           }}
                         >
-                          {formatValue(row.after)}
+                          {formatValue(row.after, row.key)}
                         </Typography>
                       </Box>
                     ))}
@@ -1062,10 +1436,13 @@ function SuperAdminTrials() {
             variant="outlined"
             onClick={() => setSelectedTrail(null)}
             sx={{
+              textTransform: "none",
               borderRadius: 2,
+              fontWeight: 600,
+              color: "#64748b",
+              borderColor: "#cbd5e1",
               px: 4,
-              borderColor: "#ccc",
-              color: "#333",
+              "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
             }}
           >
             Close
@@ -1076,5 +1453,5 @@ function SuperAdminTrials() {
   );
 }
 
-export default SuperAdminTrials;
+export default SuperAdminTrails;
 

@@ -1,4 +1,6 @@
 import React, { useMemo, useState, useEffect } from "react";
+import UnlinkedResidentsReview from "../../components/UnlinkedResidentsReview";
+import ResidentAddressSuggestions from "../../components/ResidentAddressSuggestions";
 import {
   Box,
   Table,
@@ -20,6 +22,7 @@ import {
   Chip,
   Container,
   Alert,
+  Snackbar,
   CircularProgress,
   MenuItem,
   InputAdornment,
@@ -110,7 +113,7 @@ const sectionCardSx = {
 
 const dialogHeaderSx = {
   fontWeight: "bold",
-  color: "#9F423C",
+  color: "#000000",
   textAlign: "center",
   mb: 3,
   letterSpacing: 0.5,
@@ -171,6 +174,7 @@ const SuperAdminHouseholds = () => {
   const [openDialog, setOpenDialog] = useState(false);
   const [openOverview, setOpenOverview] = useState(false);
   const [openConfirm, setOpenConfirm] = useState(false);
+  const [updateReason, setUpdateReason] = useState("");
   const [openReviewDialog, setOpenReviewDialog] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [selectedHousehold, setSelectedHousehold] = useState(null);
@@ -180,7 +184,15 @@ const SuperAdminHouseholds = () => {
   const [errors, setErrors] = useState({});
   const [filterAnchor, setFilterAnchor] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [filters, setFilters] = useState({ tenure_type: [], status: [], sortOrder: "asc" });
+  const [filters, setFilters] = useState({
+    tenure_type: [],
+    status: [],
+    familyCount: [],
+    familyCountCustom: "",
+    memberCount: [],
+    memberCountCustom: "",
+    sortOrder: "asc",
+  });
 
   const toggleSelectAllFilter = (name, isChecked, options = []) => {
     setFilters((prev) => ({
@@ -220,7 +232,7 @@ const SuperAdminHouseholds = () => {
     street_purok_sitio_subd: "",
     barangay: "Sto. Niño",
     city_municipality: "Quezon City",
-    province: "",
+    province: "Manila",
     tenure_type: "owned",
     status: "active",
     household_head_resident_id: null,
@@ -234,6 +246,8 @@ const SuperAdminHouseholds = () => {
 
   const [openArchiveConfirm, setOpenArchiveConfirm] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState({ type: null, householdId: null, memberId: null });
+  const [archiveReason, setArchiveReason] = useState("");
+  const [archiveReasonError, setArchiveReasonError] = useState("");
   const [openAddSubFamilyDialog, setOpenAddSubFamilyDialog] = useState(false);
   const [subFamilyHeadToAdd, setSubFamilyHeadToAdd] = useState(null);
   const [subFamilyRelation, setSubFamilyRelation] = useState("Renter");
@@ -290,6 +304,34 @@ const SuperAdminHouseholds = () => {
         } else {
           // By default, hide inactive (archived) households unless explicitly filtered
           if (household.status === "inactive") return false;
+        }
+
+        const activeMembersCount = (household.members || []).filter((m) => !m.is_archived).length;
+        const familyGroupsCount = computeFamilyGroups(household).length;
+
+        const customFam = String(filters.familyCountCustom || "").trim();
+        if (customFam !== "" && !Number.isNaN(Number(customFam))) {
+          if (familyGroupsCount !== Number(customFam)) return false;
+        } else if (Array.isArray(filters.familyCount) && filters.familyCount.length > 0) {
+          const matchesFamily = filters.familyCount.some((opt) => {
+            if (opt === "1") return familyGroupsCount === 1;
+            if (opt === "2+") return familyGroupsCount >= 2;
+            return false;
+          });
+          if (!matchesFamily) return false;
+        }
+
+        const customMem = String(filters.memberCountCustom || "").trim();
+        if (customMem !== "" && !Number.isNaN(Number(customMem))) {
+          if (activeMembersCount !== Number(customMem)) return false;
+        } else if (Array.isArray(filters.memberCount) && filters.memberCount.length > 0) {
+          const matchesMember = filters.memberCount.some((opt) => {
+            if (opt === "1-3") return activeMembersCount >= 1 && activeMembersCount <= 3;
+            if (opt === "4-6") return activeMembersCount >= 4 && activeMembersCount <= 6;
+            if (opt === "7+") return activeMembersCount >= 7;
+            return false;
+          });
+          if (!matchesMember) return false;
         }
         return true;
       })
@@ -396,6 +438,9 @@ const SuperAdminHouseholds = () => {
   const [replacementRelation, setReplacementRelation] = useState("");
   const [memberToAdd, setMemberToAdd] = useState(null);
   const [memberRelation, setMemberRelation] = useState("");
+  const [memberToUpdate, setMemberToUpdate] = useState(null);
+  const [updatedRelation, setUpdatedRelation] = useState("");
+  const [updateMemberReason, setUpdateMemberReason] = useState("");
 
   const resetFamilyDialogState = () => {
     setSelectedFamily(null);
@@ -406,6 +451,9 @@ const SuperAdminHouseholds = () => {
     setReplacementRelation("");
     setMemberToAdd(null);
     setMemberRelation("");
+    setMemberToUpdate(null);
+    setUpdatedRelation("");
+    setUpdateMemberReason("");
   };
 
   const handleCloseFamilyDialog = (reopenReview = false) => {
@@ -415,20 +463,65 @@ const SuperAdminHouseholds = () => {
     }
   };
 
+  const handleUpdateMemberRelationship = async () => {
+    if (!selectedHousehold || !memberToUpdate || !selectedFamily || !updatedRelation.trim() || !updateMemberReason.trim()) return;
+    if (Number(memberToUpdate.id) === Number(selectedFamily.id) || updatedRelation.trim().toLowerCase() === 'head of the family') {
+      setErrorMsg('Use Replace Head to change the family head.');
+      return;
+    }
+    try {
+      setLoading(true);
+      const relationships = (selectedHousehold.members || []).map((member) => {
+        const original = (selectedHousehold.member_relationships || []).find((rel) => Number(rel.resident_id) === Number(member.id));
+        return {
+          resident_id: member.id,
+          relationship: Number(member.id) === Number(memberToUpdate.id) ? updatedRelation.trim() : getMemberRelationship(selectedHousehold, member),
+          family_head_id: original?.family_head_id || (Number(member.id) === Number(selectedFamily.id) ? selectedFamily.id : undefined),
+        };
+      });
+      const response = await API.put(`/households/${selectedHousehold.id}/`, {
+        member_ids: (selectedHousehold.members || []).map((member) => member.id),
+        member_relationships: relationships,
+        reason: updateMemberReason.trim(),
+      });
+      if (response.data?.household) setSelectedHousehold(response.data.household);
+      setMessage(response.data?.message || 'Member relationship update submitted.');
+      setMemberToUpdate(null);
+      setUpdatedRelation('');
+      setUpdateMemberReason('');
+      fetchHouseholds();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Could not update the member relationship.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleArchiveMemberClick = (householdId, memberId, type = 'member') => {
     setArchiveTarget({ type, householdId, memberId });
+    setArchiveReason("");
+    setArchiveReasonError("");
     setOpenArchiveConfirm(true);
   };
 
   const handleConfirmArchive = async () => {
     if (!archiveTarget.type) return;
+    if (archiveTarget.type === 'household' && !archiveReason.trim()) {
+      setArchiveReasonError("Reason is required to archive a household.");
+      return;
+    }
     setLoading(true);
+    setArchiveReasonError("");
     try {
       if (archiveTarget.type === 'household') {
-        const response = await API.put(`/households/${archiveTarget.householdId}/`, {
-          status: "inactive",
+        const response = await API.delete(`/households/${archiveTarget.householdId}/`, {
+          data: { reason: archiveReason.trim() },
         });
-        setMessage(response.data?.message || "Archive request submitted successfully.");
+        setMessage(response.data?.message || "Household archived successfully.");
+        if (selectedHousehold && Number(selectedHousehold.id) === Number(archiveTarget.householdId)) {
+          setOpenReviewDialog(false);
+          setSelectedHousehold(null);
+        }
       } else if (archiveTarget.type === 'member' || archiveTarget.type === 'family') {
         let remainingMembers = selectedHousehold?.members || [];
         let newHouseholdHeadId = selectedHousehold?.household_head_resident?.id;
@@ -479,6 +572,8 @@ const SuperAdminHouseholds = () => {
       setLoading(false);
       setOpenArchiveConfirm(false);
       setArchiveTarget({ type: null, householdId: null, memberId: null });
+      setArchiveReason("");
+      setArchiveReasonError("");
     }
   };
 
@@ -581,6 +676,7 @@ const SuperAdminHouseholds = () => {
   };
 
   const handleCloseDialog = () => {
+    setUpdateReason("");
     setOpenDialog(false);
     setEditingId(null);
     setErrors({});
@@ -589,7 +685,7 @@ const SuperAdminHouseholds = () => {
       street_purok_sitio_subd: "",
       barangay: "Sto. Niño",
       city_municipality: "Quezon City",
-      province: "",
+      province: "Manila",
       tenure_type: "owned",
       status: "active",
       household_head_resident_id: null,
@@ -625,6 +721,7 @@ const SuperAdminHouseholds = () => {
   };
 
   const handleConfirmSave = async () => {
+    if (editingId && !updateReason.trim()) return;
     setLoading(true);
     const parts = [
       formData.house_block_lot_no,
@@ -649,6 +746,7 @@ const SuperAdminHouseholds = () => {
       if (editingId) {
         const response = await API.put(`/households/${editingId}/`, {
           ...payload,
+          reason: updateReason.trim(),
         });
         setMessage(response.data?.message || "Household updated successfully.");
       } else {
@@ -671,6 +769,8 @@ const SuperAdminHouseholds = () => {
 
   const handleArchiveClick = (id) => {
     setArchiveTarget({ type: 'household', householdId: id, memberId: null });
+    setArchiveReason("");
+    setArchiveReasonError("");
     setOpenArchiveConfirm(true);
   };
 
@@ -691,6 +791,10 @@ const SuperAdminHouseholds = () => {
     let count = 0;
     if (filters.tenure_type?.length) count += filters.tenure_type.length;
     if (filters.status?.length) count += filters.status.length;
+    if (String(filters.familyCountCustom || "").trim() !== "") count += 1;
+    else if (filters.familyCount?.length) count += filters.familyCount.length;
+    if (String(filters.memberCountCustom || "").trim() !== "") count += 1;
+    else if (filters.memberCount?.length) count += filters.memberCount.length;
     return count;
   }, [filters]);
 
@@ -718,6 +822,8 @@ const SuperAdminHouseholds = () => {
         <Typography variant="h4" sx={{ fontWeight: "bold" }}>
           Household Management
         </Typography>
+        <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "center" }}>
+        <UnlinkedResidentsReview households={households} isAdmin={false} onLinked={fetchHouseholds} />
         <Button
           variant="contained"
           startIcon={<AddIcon />}
@@ -728,7 +834,7 @@ const SuperAdminHouseholds = () => {
               street_purok_sitio_subd: "",
               barangay: "Sto. Niño",
               city_municipality: "Quezon City",
-              province: "",
+              province: "Manila",
               tenure_type: "owned",
               status: "active",
               household_head_resident_id: null,
@@ -749,6 +855,7 @@ const SuperAdminHouseholds = () => {
         >
           Add Household
         </Button>
+        </Box>
       </Box>
 
       {/* Search & Filter Toolbar */}
@@ -830,31 +937,45 @@ const SuperAdminHouseholds = () => {
           open={Boolean(filterAnchor)}
           anchorEl={filterAnchor}
           onClose={() => setFilterAnchor(null)}
-          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-          transformOrigin={{ vertical: 'top', horizontal: 'center' }}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+          marginThreshold={12}
           disableScrollLock
           transitionDuration={0}
           slotProps={{
             paper: {
               sx: {
                 mt: 1,
-                borderRadius: 0,
-                boxShadow: "0 4px 20px rgba(0,0,0,0.1)",
-                border: "1px solid rgba(159,66,60,0.12)",
+                borderRadius: 1.5,
+                boxShadow: "0 4px 20px rgba(0,0,0,0.12)",
+                border: "1px solid rgba(159,66,60,0.16)",
                 bgcolor: "#fbf7f6",
+                maxWidth: "calc(100vw - 24px)",
+                maxHeight: "min(78vh, 620px)",
+                overflowY: "auto",
+                overflowX: "hidden",
               }
             }
           }}
         >
           <Box
             sx={{
-              p: 1.5,
-              width: { xs: 240, sm: 260 },
-              maxWidth: "100%",
+              p: { xs: 1.5, sm: 2 },
+              width: "min(540px, calc(100vw - 24px))",
+              boxSizing: "border-box",
               position: "relative",
             }}
           >
-            <Grid container spacing={1} justifyContent="flex-start">
+            {/* Row 1: Type | Status */}
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                gap: 1.25,
+                alignItems: "stretch",
+                mb: 1.25,
+              }}
+            >
               {[
                 {
                   label: "Type",
@@ -864,130 +985,302 @@ const SuperAdminHouseholds = () => {
                 {
                   label: "Status",
                   name: "status",
-                  options: ["active", "pending", "inactive"],
+                  options: ["active", "pending"],
                 },
               ].map((f) => (
-                <Grid item xs={6} key={f.name}>
-                  <Box sx={{ mb: 1.5 }}>
-                    <Typography
-                      variant="body2"
-                      sx={{ fontWeight: 700, color: "#333", mb: 0.2, fontSize: "0.65rem", textTransform: "uppercase" }}
-                    >
-                      {f.label}
-                    </Typography>
-                    <FormGroup>
+                <Box
+                  key={f.name}
+                  sx={{
+                    p: 1.25,
+                    bgcolor: "#fff",
+                    border: "1px solid #eedcdc",
+                    borderRadius: 1.5,
+                    display: "flex",
+                    flexDirection: "column",
+                    height: "100%",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  <Typography
+                    variant="body2"
+                    sx={{ fontWeight: 700, color: "#111", mb: 0.4, fontSize: "0.68rem", textTransform: "uppercase" }}
+                  >
+                    {f.label}
+                  </Typography>
+                  <FormGroup>
+                    <FormControlLabel
+                      sx={{
+                        m: 0,
+                        mb: 0.3,
+                        "& .MuiFormControlLabel-label": {
+                          fontWeight: 700,
+                          color: "#4a4a4a",
+                          fontSize: "0.7rem",
+                        },
+                      }}
+                      control={
+                        <Checkbox
+                          size="small"
+                          sx={{
+                            color: "#9F423C",
+                            padding: "2px 4px 2px 0",
+                            "& .MuiSvgIcon-root": { fontSize: "1rem" },
+                            "&.Mui-checked": { color: "#9F423C" },
+                          }}
+                          checked={
+                            Array.isArray(filters[f.name]) &&
+                            f.options.every((opt) => filters[f.name].includes(opt))
+                          }
+                          onChange={(e) => toggleSelectAllFilter(f.name, e.target.checked, f.options)}
+                        />
+                      }
+                      label="Select All"
+                    />
+                    {f.options.map((opt) => (
                       <FormControlLabel
+                        key={opt}
                         sx={{
+                          m: 0,
                           "& .MuiFormControlLabel-label": {
-                            fontWeight: 700,
-                            color: "#4a4a4a",
+                            fontWeight: 500,
+                            color: "#222",
                             fontSize: "0.7rem",
+                            textTransform: "capitalize",
                           },
-                          mb: 0.5,
                         }}
                         control={
                           <Checkbox
                             size="small"
                             sx={{
                               color: "#9F423C",
-                              padding: "2px 6px",
-                              "& .MuiSvgIcon-root": { fontSize: "1.1rem" },
+                              padding: "2px 4px 2px 0",
+                              "& .MuiSvgIcon-root": { fontSize: "0.98rem" },
                               "&.Mui-checked": { color: "#9F423C" },
                             }}
-                            checked={
-                              Array.isArray(filters[f.name]) &&
-                              f.options.every((opt) =>
-                                filters[f.name].includes(opt),
-                              )
-                            }
-                            onChange={(e) =>
-                              toggleSelectAllFilter(
-                                f.name,
-                                e.target.checked,
-                                f.options,
-                              )
-                            }
+                            checked={Array.isArray(filters[f.name]) && filters[f.name].includes(opt)}
+                            onChange={() => handleFilterToggle(f.name, opt)}
                           />
                         }
-                        label="Select All"
+                        label={opt}
                       />
-                      {f.options.map((opt) => (
-                        <FormControlLabel
-                          key={opt}
-                          sx={{
-                            "& .MuiFormControlLabel-label": {
-                              fontWeight: 500,
-                              color: "#333",
-                              fontSize: "0.7rem",
-                              textTransform: "capitalize",
-                            },
-                          }}
-                          control={
-                            <Checkbox
-                              size="small"
-                              sx={{
-                                color: "#9F423C",
-                                padding: "2px 6px",
-                                "& .MuiSvgIcon-root": { fontSize: "1.1rem" },
-                                "&.Mui-checked": { color: "#9F423C" },
-                              }}
-                              checked={
-                                Array.isArray(filters[f.name]) &&
-                                filters[f.name].includes(opt)
-                              }
-                              onChange={() => handleFilterToggle(f.name, opt)}
-                            />
-                          }
-                          label={opt}
-                        />
-                      ))}
-                    </FormGroup>
-                  </Box>
-                </Grid>
-              ))}
-              <Grid item xs={12}>
-                <Box sx={{ mb: 1, mt: 1 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 700, color: "#333", mb: 0.5, fontSize: "0.65rem", textTransform: "uppercase" }}>
-                    Sort Order
-                  </Typography>
-                  <RadioGroup
-                    value={filters.sortOrder || "asc"}
-                    onChange={(e) => setFilters((prev) => ({ ...prev, sortOrder: e.target.value }))}
-                  >
-                    <FormControlLabel
-                      value="asc"
-                      sx={{
-                        "& .MuiFormControlLabel-label": {
-                          fontWeight: 500,
-                          color: "#333",
-                          fontSize: "0.7rem",
-                        },
-                      }}
-                      control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1.1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 6px" }} />}
-                      label="Ascending"
-                    />
-                    <FormControlLabel
-                      value="desc"
-                      sx={{
-                        "& .MuiFormControlLabel-label": {
-                          fontWeight: 500,
-                          color: "#333",
-                          fontSize: "0.7rem",
-                        },
-                      }}
-                      control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1.1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 6px" }} />}
-                      label="Descending"
-                    />
-                  </RadioGroup>
+                    ))}
+                  </FormGroup>
                 </Box>
-              </Grid>
-            </Grid>
-            <Box sx={{ width: '100%', display: 'flex', justifyContent: 'center', mt: 3, pb: 1 }}>
+              ))}
+            </Box>
+
+            {/* Row 2: Families | Total Members | Sort Order */}
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" },
+                gap: 1.25,
+                alignItems: "stretch",
+              }}
+            >
+              <Box
+                sx={{
+                  p: 1.25,
+                  bgcolor: "#fff",
+                  border: "1px solid #eedcdc",
+                  borderRadius: 1.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  height: "100%",
+                  boxSizing: "border-box",
+                }}
+              >
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: 700, color: "#111", mb: 0.4, fontSize: "0.68rem", textTransform: "uppercase" }}
+                >
+                  Families
+                </Typography>
+                <FormGroup sx={{ flexGrow: 1 }}>
+                  {[
+                    { value: "1", label: "1 Family" },
+                    { value: "2+", label: "2+ Families" },
+                  ].map((opt) => (
+                    <FormControlLabel
+                      key={opt.value}
+                      sx={{
+                        m: 0,
+                        "& .MuiFormControlLabel-label": {
+                          fontWeight: 500,
+                          color: "#222",
+                          fontSize: "0.7rem",
+                        },
+                      }}
+                      control={
+                        <Checkbox
+                          size="small"
+                          sx={{
+                            color: "#9F423C",
+                            padding: "2px 4px 2px 0",
+                            "& .MuiSvgIcon-root": { fontSize: "0.98rem" },
+                            "&.Mui-checked": { color: "#9F423C" },
+                          }}
+                          checked={Array.isArray(filters.familyCount) && filters.familyCount.includes(opt.value)}
+                          onChange={() => {
+                            setFilters((prev) => ({ ...prev, familyCountCustom: "" }));
+                            handleFilterToggle("familyCount", opt.value);
+                          }}
+                        />
+                      }
+                      label={opt.label}
+                    />
+                  ))}
+                </FormGroup>
+                <TextField
+                  size="small"
+                  type="number"
+                  inputProps={{ min: 1 }}
+                  placeholder="Exact # (e.g. 3)"
+                  value={filters.familyCountCustom}
+                  onChange={(e) =>
+                    setFilters((prev) => ({
+                      ...prev,
+                      familyCountCustom: e.target.value,
+                      familyCount: e.target.value ? [] : prev.familyCount,
+                    }))
+                  }
+                  sx={{ mt: 0.75, width: "100%", bgcolor: "#fbf7f6", "& input": { py: 0.5, fontSize: "0.72rem" } }}
+                />
+              </Box>
+
+              <Box
+                sx={{
+                  p: 1.25,
+                  bgcolor: "#fff",
+                  border: "1px solid #eedcdc",
+                  borderRadius: 1.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  height: "100%",
+                  boxSizing: "border-box",
+                }}
+              >
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: 700, color: "#111", mb: 0.4, fontSize: "0.68rem", textTransform: "uppercase" }}
+                >
+                  Total Members
+                </Typography>
+                <FormGroup sx={{ flexGrow: 1 }}>
+                  {[
+                    { value: "1-3", label: "1 - 3 Members" },
+                    { value: "4-6", label: "4 - 6 Members" },
+                    { value: "7+", label: "7+ Members" },
+                  ].map((opt) => (
+                    <FormControlLabel
+                      key={opt.value}
+                      sx={{
+                        m: 0,
+                        "& .MuiFormControlLabel-label": {
+                          fontWeight: 500,
+                          color: "#222",
+                          fontSize: "0.7rem",
+                        },
+                      }}
+                      control={
+                        <Checkbox
+                          size="small"
+                          sx={{
+                            color: "#9F423C",
+                            padding: "2px 4px 2px 0",
+                            "& .MuiSvgIcon-root": { fontSize: "0.98rem" },
+                            "&.Mui-checked": { color: "#9F423C" },
+                          }}
+                          checked={Array.isArray(filters.memberCount) && filters.memberCount.includes(opt.value)}
+                          onChange={() => {
+                            setFilters((prev) => ({ ...prev, memberCountCustom: "" }));
+                            handleFilterToggle("memberCount", opt.value);
+                          }}
+                        />
+                      }
+                      label={opt.label}
+                    />
+                  ))}
+                </FormGroup>
+                <TextField
+                  size="small"
+                  type="number"
+                  inputProps={{ min: 1 }}
+                  placeholder="Exact # (e.g. 5)"
+                  value={filters.memberCountCustom}
+                  onChange={(e) =>
+                    setFilters((prev) => ({
+                      ...prev,
+                      memberCountCustom: e.target.value,
+                      memberCount: e.target.value ? [] : prev.memberCount,
+                    }))
+                  }
+                  sx={{ mt: 0.75, width: "100%", bgcolor: "#fbf7f6", "& input": { py: 0.5, fontSize: "0.72rem" } }}
+                />
+              </Box>
+
+              <Box
+                sx={{
+                  p: 1.25,
+                  bgcolor: "#fff",
+                  border: "1px solid #eedcdc",
+                  borderRadius: 1.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  height: "100%",
+                  boxSizing: "border-box",
+                }}
+              >
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: 700, color: "#111", mb: 0.4, fontSize: "0.68rem", textTransform: "uppercase" }}
+                >
+                  Sort Order
+                </Typography>
+                <RadioGroup
+                  value={filters.sortOrder || "asc"}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, sortOrder: e.target.value }))}
+                >
+                  <FormControlLabel
+                    value="asc"
+                    sx={{
+                      m: 0,
+                      "& .MuiFormControlLabel-label": {
+                        fontWeight: 500,
+                        color: "#222",
+                        fontSize: "0.7rem",
+                      },
+                    }}
+                    control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 4px 2px 0" }} />}
+                    label="Ascending"
+                  />
+                  <FormControlLabel
+                    value="desc"
+                    sx={{
+                      m: 0,
+                      "& .MuiFormControlLabel-label": {
+                        fontWeight: 500,
+                        color: "#222",
+                        fontSize: "0.7rem",
+                      },
+                    }}
+                    control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 4px 2px 0" }} />}
+                    label="Descending"
+                  />
+                </RadioGroup>
+              </Box>
+            </Box>
+
+            <Box sx={{ width: '100%', display: 'flex', justifyContent: 'center', gap: 1.5, mt: 2, pb: 0.5 }}>
               <Button
                 onClick={() =>
                   setFilters({
                     tenure_type: [],
                     status: [],
+                    familyCount: [],
+                    familyCountCustom: "",
+                    memberCount: [],
+                    memberCountCustom: "",
                     sortOrder: "asc",
                   })
                 }
@@ -997,18 +1290,32 @@ const SuperAdminHouseholds = () => {
                   border: "1px solid #9F423C",
                   color: "#9F423C",
                   fontWeight: 700,
-                  px: 4,
+                  px: 3.5,
                   "&:hover": { bgcolor: "#fbeeee", borderColor: "#803430" },
                 }}
               >
                 Clear Filters
               </Button>
+              <Button
+                variant="contained"
+                onClick={() => setFilterAnchor(null)}
+                sx={{
+                  textTransform: "none",
+                  borderRadius: "8px",
+                  bgcolor: "#9F423C",
+                  color: "#fff",
+                  fontWeight: 700,
+                  px: 3.5,
+                  "&:hover": { bgcolor: "#803430" },
+                }}
+              >
+                Close
+              </Button>
             </Box>
           </Box>
         </Popover>
 
-      <TableContainer
-        component={Paper}
+      <Paper
         elevation={0}
         sx={{
           mt: 2,
@@ -1019,6 +1326,7 @@ const SuperAdminHouseholds = () => {
           boxShadow: "0 1px 3px rgba(0,0,0,0.02)",
         }}
       >
+        <TableContainer sx={{ width: "100%", overflowX: "auto" }}>
         <Table sx={{ minWidth: 900 }}>
           <TableHead>
             <TableRow sx={{ backgroundColor: "#f8fafc" }}>
@@ -1164,6 +1472,7 @@ const SuperAdminHouseholds = () => {
             )}
           </TableBody>
         </Table>
+        </TableContainer>
         {filteredHouseholds.length > 0 && (
           <TablePagination
             rowsPerPageOptions={[5, 10, 25, 50]}
@@ -1175,7 +1484,7 @@ const SuperAdminHouseholds = () => {
             onRowsPerPageChange={handleChangeRowsPerPage}
           />
         )}
-      </TableContainer>
+      </Paper>
 
       <Dialog
         open={openDialog}
@@ -1325,12 +1634,15 @@ const SuperAdminHouseholds = () => {
                   <Typography variant="body2" sx={{ ...fieldLabelSx, color: errors.house_block_lot_no ? "#d32f2f" : "#222" }}>
                     House/Block/Lot No.
                   </Typography>
-                  <TextField
-                    name="house_block_lot_no"
+                  <ResidentAddressSuggestions
+                    residents={residents}
+                    field="house"
                     value={formData.house_block_lot_no}
-                    onChange={handleInputChange}
-                    fullWidth
-                    variant="outlined"
+                    onType={(value) => setFormData((prev) => ({ ...prev, house_block_lot_no: value }))}
+                    onSelect={({ house, street }) => {
+                      setFormData((prev) => ({ ...prev, house_block_lot_no: house, street_purok_sitio_subd: street }));
+                      setErrors((prev) => ({ ...prev, house_block_lot_no: null, street_purok_sitio_subd: null }));
+                    }}
                     sx={textFieldSx(!!errors.house_block_lot_no)}
                     error={!!errors.house_block_lot_no}
                   />
@@ -1345,12 +1657,15 @@ const SuperAdminHouseholds = () => {
                   <Typography variant="body2" sx={{ ...fieldLabelSx, color: errors.street_purok_sitio_subd ? "#d32f2f" : "#222" }}>
                     St/Purok/Sitio/Subd
                   </Typography>
-                  <TextField
-                    name="street_purok_sitio_subd"
+                  <ResidentAddressSuggestions
+                    residents={residents}
+                    field="street"
                     value={formData.street_purok_sitio_subd}
-                    onChange={handleInputChange}
-                    fullWidth
-                    variant="outlined"
+                    onType={(value) => setFormData((prev) => ({ ...prev, street_purok_sitio_subd: value }))}
+                    onSelect={({ house, street }) => {
+                      setFormData((prev) => ({ ...prev, house_block_lot_no: house, street_purok_sitio_subd: street }));
+                      setErrors((prev) => ({ ...prev, house_block_lot_no: null, street_purok_sitio_subd: null }));
+                    }}
                     sx={textFieldSx(!!errors.street_purok_sitio_subd)}
                     error={!!errors.street_purok_sitio_subd}
                   />
@@ -1424,7 +1739,24 @@ const SuperAdminHouseholds = () => {
               </Box>
             </Box>
 
-            <Box sx={{ display: "flex", justifyContent: "center", mt: 4 }}>
+            <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mt: 4 }}>
+              <Button
+                onClick={handleCloseDialog}
+                variant="outlined"
+                sx={{
+                  borderColor: "#9F423C",
+                  color: "#9F423C",
+                  fontWeight: "bold",
+                  fontSize: "0.95rem",
+                  py: 1.25,
+                  px: 5,
+                  borderRadius: 3,
+                  textTransform: "none",
+                  "&:hover": { borderColor: "#803430", bgcolor: "rgba(159, 66, 60, 0.06)" },
+                }}
+              >
+                Close
+              </Button>
               <Button onClick={handleAddClick} variant="contained" sx={formBtnSx}>
                 {editingId ? "Update" : "Add"}
               </Button>
@@ -1483,7 +1815,7 @@ const SuperAdminHouseholds = () => {
                       padding: "0",
                       "& fieldset": { borderColor: "#D4A5A5", borderWidth: 1 },
                       "& input, & textarea": {
-                        color: "#666",
+                        color: "#000",
                         fontSize: "0.95rem",
                         padding: "10px 14px",
                         fontWeight: 500,
@@ -1497,7 +1829,27 @@ const SuperAdminHouseholds = () => {
             ))}
           </Box>
 
-          <Box sx={{ display: "flex", justifyContent: "center", mt: 4 }}>
+          <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mt: 4 }}>
+            <Button
+              onClick={() => {
+                setOpenOverview(false);
+                handleCloseDialog();
+              }}
+              variant="outlined"
+              sx={{
+                borderColor: "#9F423C",
+                color: "#9F423C",
+                fontWeight: "bold",
+                fontSize: "0.95rem",
+                py: 1.25,
+                px: 5,
+                borderRadius: 3,
+                textTransform: "none",
+                "&:hover": { borderColor: "#803430", bgcolor: "rgba(159, 66, 60, 0.06)" },
+              }}
+            >
+              Close
+            </Button>
             <Button
               onClick={handleSubmitHousehold}
               variant="contained"
@@ -1545,11 +1897,16 @@ const SuperAdminHouseholds = () => {
             with this action?
           </Typography>
 
+          {editingId && (
+            <TextField fullWidth required multiline minRows={2} label="Reason for Update"
+              value={updateReason} onChange={(event) => setUpdateReason(event.target.value)}
+              sx={{ mb: 3, textAlign: "left" }} />
+          )}
           <Box sx={{ display: "flex", gap: 2, justifyContent: "center" }}>
             <Button
               onClick={handleConfirmSave}
               variant="contained"
-              disabled={loading}
+              disabled={loading || (editingId && !updateReason.trim())}
               sx={{
                 bgcolor: "#9F423C",
                 color: "#fff",
@@ -1774,37 +2131,35 @@ const SuperAdminHouseholds = () => {
               </Box>
 
               <Box>
-                <Box sx={{ display: 'grid', gridTemplateColumns: '80% 20%', columnGap: 2, alignItems: 'center', mb: 1 }}>
+                <Box sx={{ display: 'grid', alignItems: 'center', mb: 2 }}>
                   <Typography variant="body2" sx={fieldLabelSx}>
-                    Household Family Heads ({computeFamilyGroups(selectedHousehold).length})
+                    Families in This Household ({computeFamilyGroups(selectedHousehold).length})
                   </Typography>
-                  <Typography variant="caption" sx={{ color: '#222', fontWeight: 800, textAlign: 'center' }}>
-                    Actions
-                  </Typography>
+
                 </Box>
                 {message && !openFamilyDialog && <Alert severity="success" sx={{ mb: 2, '& .MuiAlert-icon': { display: 'none' } }}>{message}</Alert>}
                 {errorMsg && !openFamilyDialog && <Alert severity="error" sx={{ mb: 2, '& .MuiAlert-icon': { display: 'none' } }}>{errorMsg}</Alert>}
                 {computeFamilyGroups(selectedHousehold).length === 0 ? (
                   <Typography sx={{ color: '#666' }}>No families assigned.</Typography>
                 ) : (
-                  <List sx={{ mt: 1 }}>
+                  <List sx={{ mt: 1, display: 'grid', gap: 1.5, p: 0 }}>
                     {computeFamilyGroups(selectedHousehold).map((family, idx) => (
-                      <ListItem key={family.headId} disableGutters sx={{ alignItems: 'flex-start', py: 1 }}>
-                        <Box sx={{ display: 'grid', gridTemplateColumns: '80% 20%', columnGap: 2, width: '100%', alignItems: 'center' }}>
+                      <ListItem key={family.headId} disableGutters sx={{ p: { xs: 2, sm: 2.5 }, border: '1px solid #d9aaa6', borderLeft: '4px solid #9F423C', borderRadius: 2, bgcolor: '#fffaf9', boxShadow: '0 2px 8px rgba(75, 29, 29, 0.06)' }}>
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, width: '100%', alignItems: 'center', justifyContent: 'space-between' }}>
                           <ListItemText
-                            primary={`Family ${idx + 1}`}
-                            secondary={family.headResident ? getResidentLabel(family.headResident) : "Unknown Head"}
-                            primaryTypographyProps={{ sx: { fontWeight: 700, color: '#222' } }}
-                            secondaryTypographyProps={{ sx: { color: '#222' } }}
+                            primary={family.headResident ? family.headResident.first_name + ' ' + family.headResident.last_name : `Family ${idx + 1}`}
+                            secondary={family.headResident ? `${Number(family.headId) === Number(selectedHousehold.household_head_resident?.id) ? "Household Head" : "Family Head"} - ${family.members.length} ${family.members.length === 1 ? "member" : "members"}` : "Head not selected"}
+                            primaryTypographyProps={{ sx: { fontWeight: 800, color: '#29211f', fontSize: '1rem' } }}
+                            secondaryTypographyProps={{ sx: { color: '#6b4f4b', mt: 0.4, fontWeight: 600 } }}
                           />
-                          <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1 }}>
+                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
                             <Button
                               onClick={() => {
                                 setMessage('');
                                 setErrorMsg('');
                                 handleOpenFamilyView(family.headResident, idx + 1);
                               }}
-                              variant="outlined" size="small" sx={{ color: '#000', borderColor: '#000', fontWeight: 700, textTransform: 'none', borderRadius: 2, minWidth: 72 }}>
+                              variant="outlined" size="small" sx={{ color: '#9F423C', borderColor: '#9F423C', fontWeight: 700, textTransform: 'none', borderRadius: 2, minWidth: 72, minHeight: 40 }}>
                               View
                             </Button>
                             <Button
@@ -1814,7 +2169,7 @@ const SuperAdminHouseholds = () => {
                               }}
                               variant="outlined"
                               size="small"
-                              sx={{ color: '#000', borderColor: '#000', fontWeight: 700, textTransform: 'none', borderRadius: 2, minWidth: 88 }}
+                              sx={{ color: '#9F423C', borderColor: '#d9aaa6', fontWeight: 700, textTransform: 'none', borderRadius: 2, minWidth: 88, minHeight: 40 }}
                             >
                               Remove
                             </Button>
@@ -1881,17 +2236,26 @@ const SuperAdminHouseholds = () => {
                     >
                       Save
                     </Button>
-                    <Button onClick={() => setEditingAddress(false)} variant="outlined" sx={{ borderColor: '#D4A5A5', color: '#111', fontWeight: 600 }}>
+                    <Button
+                      onClick={() => setEditingAddress(false)}
+                      variant="outlined"
+                      sx={{
+                        textTransform: "none",
+                        borderRadius: 2,
+                        fontWeight: 600,
+                        color: "#64748b",
+                        borderColor: "#cbd5e1",
+                        px: 2.5,
+                        "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
+                      }}
+                    >
                       Cancel
                     </Button>
                   </>
                 ) : (
                   <>
                     <Button
-                      onClick={() => {
-                        setArchiveTarget({ type: 'household', householdId: selectedHousehold.id, memberId: null });
-                        setOpenArchiveConfirm(true);
-                      }}
+                      onClick={() => handleArchiveClick(selectedHousehold.id)}
                       variant="outlined"
                       color="error"
                       sx={{ fontWeight: 600, px: 3, textTransform: 'none', borderRadius: 2 }}
@@ -1976,6 +2340,15 @@ const SuperAdminHouseholds = () => {
                           setReplacementHeadId("");
                           setReplacementRelation("");
                         }}
+                        sx={{
+                          textTransform: "none",
+                          borderRadius: 2,
+                          fontWeight: 600,
+                          color: "#64748b",
+                          borderColor: "#cbd5e1",
+                          px: 2.5,
+                          "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
+                        }}
                       >
                         Cancel
                       </Button>
@@ -2047,6 +2420,13 @@ const SuperAdminHouseholds = () => {
                 )}
               </Box>
 
+              {(() => {
+                const ids = new Set(getFamilyMembersForHead(selectedHousehold, selectedFamily).map((member) => Number(member.id)));
+                const heads = (selectedHousehold?.member_relationships || []).filter((rel) =>
+                  ids.has(Number(rel.resident_id)) && String(rel.relationship || '').trim().toLowerCase() === 'head of the family'
+                );
+                return heads.length > 1 ? <Alert severity="warning">This family has {heads.length} members marked as head. Review their relationships and keep one head.</Alert> : null;
+              })()}
               <Box sx={sectionCardSx}>
                 <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1, pb: 1, borderBottom: '1px solid #E9D3D3', color: '#9F423C' }}>
                   Family Members
@@ -2054,7 +2434,7 @@ const SuperAdminHouseholds = () => {
                 <Box
                   sx={{
                     display: 'grid',
-                    gridTemplateColumns: familyEditMode ? '40% 40% 20%' : '50% 50%',
+                    gridTemplateColumns: familyEditMode ? 'minmax(130px, 1fr) minmax(140px, 1fr) minmax(180px, auto)' : '50% 50%',
                     columnGap: 2,
                     alignItems: 'center',
                     px: 0,
@@ -2084,7 +2464,7 @@ const SuperAdminHouseholds = () => {
                       {familyMembers.map((m) => (
                         <ListItem key={m.id} disableGutters sx={{ px: 0, py: 1.05, alignItems: 'flex-start' }}>
                           <Box sx={{ width: '100%' }}>
-                            <Box sx={{ display: 'grid', gridTemplateColumns: familyEditMode ? '40% 40% 20%' : '50% 50%', columnGap: 2, alignItems: 'center' }}>
+                            <Box sx={{ display: 'grid', gridTemplateColumns: familyEditMode ? 'minmax(130px, 1fr) minmax(140px, 1fr) minmax(180px, auto)' : '50% 50%', columnGap: 2, alignItems: 'center' }}>
                               <Typography variant="body2" sx={{ color: '#222', fontWeight: 700, lineHeight: 1.35 }}>
                                 {getResidentLabel(m)}
                               </Typography>
@@ -2092,7 +2472,17 @@ const SuperAdminHouseholds = () => {
                                 {Number(m.id) === Number(selectedFamily?.id) ? 'Head of the Family' : getMemberRelationship(selectedHousehold, m)}
                               </Typography>
                               {familyEditMode && (
-                                <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+                                <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 1 }}>
+                                  {Number(m.id) !== Number(selectedFamily?.id) && (
+                                    <Button variant="outlined" size="small" onClick={() => {
+                                      setMemberToUpdate(m);
+                                      setUpdatedRelation(getMemberRelationship(selectedHousehold, m) === 'Head of the Family' ? '' : getMemberRelationship(selectedHousehold, m));
+                                      setUpdateMemberReason('');
+                                      setErrorMsg('');
+                                    }} sx={{ color: '#9F423C', borderColor: '#9F423C', fontWeight: 700, textTransform: 'none' }}>
+                                      Update
+                                    </Button>
+                                  )}
                                   {Number(m.id) !== Number(selectedFamily?.id) && (
                                     <Button
                                       onClick={() => handleArchiveMemberClick(selectedHousehold.id, m.id)}
@@ -2112,6 +2502,22 @@ const SuperAdminHouseholds = () => {
                     </List>
                   );
                 })()}
+
+                {familyEditMode && memberToUpdate && (
+                  <Box sx={{ mt: 2, p: 2, border: '1px solid #d9aaa6', borderRadius: 2, bgcolor: '#fffaf9', display: 'grid', gap: 2 }}>
+                    <Typography fontWeight={700} color="#9F423C">Update Relationship: {getResidentLabel(memberToUpdate)}</Typography>
+                    <Autocomplete freeSolo options={['Spouse', 'Son', 'Daughter', 'Parent', 'Sibling', 'Grandchild', 'Renter', 'Other']}
+                      value={updatedRelation} onInputChange={(_, value) => setUpdatedRelation(value)}
+                      renderInput={(params) => <TextField {...params} label="Relationship to Family Head" helperText="To change the head, use Replace Head above." fullWidth />} />
+                    <TextField label="Reason for Update" required multiline minRows={2} value={updateMemberReason}
+                      onChange={(event) => setUpdateMemberReason(event.target.value)} fullWidth />
+                    <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
+                      <Button onClick={() => { setMemberToUpdate(null); setUpdatedRelation(''); setUpdateMemberReason(''); }} variant="outlined" sx={{ textTransform: 'none' }}>Cancel</Button>
+                      <Button onClick={handleUpdateMemberRelationship} disabled={loading || !updatedRelation.trim() || !updateMemberReason.trim()}
+                        variant="contained" sx={formBtnSx}>Save Update</Button>
+                    </Box>
+                  </Box>
+                )}
 
                 {familyEditMode && (
                   <Box sx={{ mt: 2 }}>
@@ -2137,7 +2543,21 @@ const SuperAdminHouseholds = () => {
 
                 {familyEditMode && (
                   <Box sx={{ display: 'flex', gap: 2, mt: 3, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                    <Button onClick={() => { setFamilyEditMode(false); }} variant="outlined" sx={{ borderRadius: 3 }}>Cancel</Button>
+                    <Button
+                      onClick={() => { setFamilyEditMode(false); }}
+                      variant="outlined"
+                      sx={{
+                        textTransform: "none",
+                        borderRadius: 2,
+                        fontWeight: 600,
+                        color: "#64748b",
+                        borderColor: "#cbd5e1",
+                        px: 2.5,
+                        "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
+                      }}
+                    >
+                      Cancel
+                    </Button>
                     <Button onClick={handleAddMemberToHousehold} variant="contained" sx={formBtnSx} disabled={!memberToAdd || !memberRelation.trim()}>Save</Button>
                   </Box>
                 )}
@@ -2158,19 +2578,25 @@ const SuperAdminHouseholds = () => {
       {/* ===== Archive Confirmation Dialog ===== */}
       <Dialog
         open={openArchiveConfirm}
-        onClose={() => !loading && setOpenArchiveConfirm(false)}
+        onClose={() => {
+          if (!loading) {
+            setOpenArchiveConfirm(false);
+            setArchiveReason("");
+            setArchiveReasonError("");
+          }
+        }}
         maxWidth="xs"
         fullWidth
         disableRestoreFocus
         PaperProps={{ sx: { borderRadius: 3, p: 2 } }}
       >
         <DialogTitle sx={{ textAlign: "center", pb: 1 }}>
-          <Typography variant="h6" component="div" sx={{ fontWeight: 800 }}>
+          <Typography variant="h6" component="div" sx={{ fontWeight: 800, color: "#000" }}>
             {archiveTarget.type === 'household' ? 'ARCHIVE HOUSEHOLD' : archiveTarget.type === 'family' ? 'REMOVE FAMILY' : 'REMOVE MEMBER'}
           </Typography>
         </DialogTitle>
-        <DialogContent sx={{ textAlign: "center", pt: 1, pb: 3 }}>
-          <Typography sx={{ color: "#555", mb: 3 }}>
+        <DialogContent sx={{ textAlign: "center", pt: 1, pb: 2 }}>
+          <Typography sx={{ color: "#555", mb: 2 }}>
             Are you sure you want to {archiveTarget.type === 'household' ? 'archive' : 'remove'}{" "}
             <Typography
               component="span"
@@ -2180,7 +2606,24 @@ const SuperAdminHouseholds = () => {
             </Typography>
             ?
           </Typography>
-
+          {archiveTarget.type === 'household' && (
+            <TextField
+              label="Reason for Archiving (Required)"
+              placeholder="Enter the reason for archiving this household..."
+              fullWidth
+              required
+              multiline
+              rows={3}
+              value={archiveReason}
+              onChange={(e) => {
+                setArchiveReason(e.target.value);
+                if (archiveReasonError) setArchiveReasonError("");
+              }}
+              error={Boolean(archiveReasonError)}
+              helperText={archiveReasonError || "This reason will be saved in the Archived Records."}
+              sx={{ textAlign: "left" }}
+            />
+          )}
         </DialogContent>
         <DialogActions sx={{ justifyContent: "center", gap: 2, pb: 2 }}>
           <Button
@@ -2188,14 +2631,19 @@ const SuperAdminHouseholds = () => {
             onClick={() => {
               if (!loading) {
                 setOpenArchiveConfirm(false);
+                setArchiveReason("");
+                setArchiveReasonError("");
               }
             }}
             disabled={loading}
             sx={{
+              textTransform: "none",
               borderRadius: 2,
+              fontWeight: 600,
+              color: "#64748b",
+              borderColor: "#cbd5e1",
               px: 4,
-              borderColor: "#ccc",
-              color: "#333",
+              "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
             }}
           >
             Cancel
@@ -2204,7 +2652,7 @@ const SuperAdminHouseholds = () => {
             variant="contained"
             color="error"
             onClick={handleConfirmArchive}
-            disabled={loading}
+            disabled={loading || (archiveTarget.type === 'household' && !archiveReason.trim())}
             sx={{ borderRadius: 2, px: 4, bgcolor: "#9F423C", "&:hover": { bgcolor: "#803430" } }}
           >
             {loading ? <CircularProgress size={24} sx={{ color: "#fff" }} /> : (archiveTarget.type === 'household' ? "Archive" : "Remove")}
@@ -2266,11 +2714,13 @@ const SuperAdminHouseholds = () => {
             onClick={() => setOpenAddSubFamilyDialog(false)}
             variant="outlined"
             sx={{
-              color: "#111",
-              borderColor: "#D4A5A5",
+              textTransform: "none",
+              borderRadius: 2,
               fontWeight: 600,
+              color: "#64748b",
+              borderColor: "#cbd5e1",
               px: 3,
-              borderRadius: "8px",
+              "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
             }}
           >
             Cancel
@@ -2292,6 +2742,28 @@ const SuperAdminHouseholds = () => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* Floating Notification Toast */}
+      <Snackbar
+        open={Boolean(message)}
+        autoHideDuration={4000}
+        onClose={() => setMessage("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      >
+        <Alert severity="success" variant="filled" onClose={() => setMessage("")}>
+          {message}
+        </Alert>
+      </Snackbar>
+      <Snackbar
+        open={Boolean(errorMsg && !openDialog && !openArchiveConfirm)}
+        autoHideDuration={4500}
+        onClose={() => setErrorMsg("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      >
+        <Alert severity="error" variant="filled" onClose={() => setErrorMsg("")}>
+          {errorMsg}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

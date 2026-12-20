@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Box,
   Paper,
@@ -29,15 +29,21 @@ import CertificateOfResidency from "../../components/documents/CertificateOfResi
 const CIVIL_STATUS_OPTIONS = ["Single", "Married", "Widowed", "Separated", "Divorced"];
 
 const PURPOSE_OPTIONS = [
-  "Employment / Job Application",
-  "Financial/Medical Assistance (DSWD/PCSO)",
-  "Scholarship Application / School Requirement",
+  "Employment",
+  "Job Application",
+  "Financial Assistance",
+  "Medical Assistance",
+  "Scholarship Application",
+  "School Requirement",
   "Bank Account Opening",
   "ID Application (Postal, National ID, Passport)",
-  "Business Permit / Tricycle Franchise",
+  "Business Permit",
+  "Tricycle Franchise",
   "Loan Application",
-  "Proof of Residency / Billing",
-  "Travel / Pass",
+  "Proof of Residency",
+  "Proof of Billing",
+  "Travel",
+  "Travel Pass",
   "Other",
 ];
 
@@ -55,11 +61,10 @@ function AdminDocuments() {
 
   // Document specific fields
   const [purpose, setPurpose] = useState("");
-  const [orNumber, setOrNumber] = useState("");
-  const [amountPaid, setAmountPaid] = useState("");
 
   // UI States
-  const [confirmPrintOpen, setConfirmPrintOpen] = useState(false);
+  const [releaseDialogOpen, setReleaseDialogOpen] = useState(false);
+  const [preparingPrint, setPreparingPrint] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: "", severity: "success" });
 
   // Calculate age helper
@@ -104,62 +109,214 @@ function AdminDocuments() {
   };
 
   const handleResetForm = () => {
+    if (issuedMeta && !issuedMeta.completed && !window.confirm("This document is only prepared. Leaving it will not count as issued. Continue?")) return;
+    sessionStorage.removeItem(draftKey);
     setSelectedResident(null);
     setRecipientName("");
     setAddress("");
     setCivilStatus("Single");
     setAge("");
     setPurpose("");
-    setOrNumber("");
-    setAmountPaid("");
+    setIssuedMeta(null);
+    clearTimeout(saveTimerRef.current);
+    savedPrintDetailsRef.current = null;
   };
 
+  const [issuedMeta, setIssuedMeta] = useState(null);
+  const issuedMetaRef = useRef(null);
+  issuedMetaRef.current = issuedMeta;
+  const [completing, setCompleting] = useState(false);
+
   const printRef = useRef(null);
+  const pendingPrintRef = useRef(false);
+  const savedPrintDetailsRef = useRef(null);
+  const saveTimerRef = useRef(null);
+  const saveQueueRef = useRef(Promise.resolve());
+  const draftKey = `document-draft-${JSON.parse(localStorage.getItem("user") || "{}").id || "unknown"}`;
+  const restoredDraftRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    const restore = async () => {
+      const raw = sessionStorage.getItem(draftKey);
+      if (!raw) { restoredDraftRef.current = true; return; }
+      try {
+        const draft = JSON.parse(raw);
+        if (draft.preparedId) {
+          const response = await API.get("/documents/log/");
+          const document = (response.data.documents || []).find((item) => item.id === draft.preparedId && item.status === "prepared");
+          if (!document) { sessionStorage.removeItem(draftKey); return; }
+          if (!active) return;
+          setIssuedMeta({ id: document.id, controlNumber: document.control_number,
+            issuedBy: document.issued_by?.full_name || "", issuedAt: document.issued_at, completed: false, revoked: false });
+          savedPrintDetailsRef.current = JSON.stringify({
+            resident_id: document.resident?.id || null, recipient_name: document.recipient_name || "",
+            address: document.recipient_address || "", civil_status: document.recipient_civil_status || "Single",
+            age: document.recipient_age, paper_size: document.paper_size || "A4",
+            document_type: document.document_type, purpose: document.purpose || "General Requirement",
+          });
+        }
+        if (!active) return;
+        setDocumentType(draft.documentType || "certificate_of_indigency");
+        setPaperSize(draft.paperSize || "A4");
+        setRecipientName(draft.recipientName || "");
+        setAddress(draft.address || "");
+        setCivilStatus(draft.civilStatus || "Single");
+        setAge(draft.age ?? "");
+        setPurpose(draft.purpose || "");
+        if (draft.residentId) {
+          const response = await API.get("/residents/");
+          if (active) setSelectedResident((response.data.residents || []).find((resident) => resident.id === draft.residentId) || null);
+        }
+      } catch {
+        // A missing or unavailable saved document should not block a new form.
+      } finally {
+        if (active) restoredDraftRef.current = true;
+      }
+    };
+    restore();
+    return () => { active = false; };
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!restoredDraftRef.current) return;
+    const draft = { documentType, paperSize, residentId: selectedResident?.id || null,
+      recipientName, address, civilStatus, age, purpose, preparedId: issuedMeta?.completed ? null : issuedMeta?.id || null };
+    if (!recipientName && !address && !purpose && !draft.preparedId) sessionStorage.removeItem(draftKey);
+    else sessionStorage.setItem(draftKey, JSON.stringify(draft));
+  }, [draftKey, documentType, paperSize, selectedResident, recipientName, address, civilStatus, age, purpose, issuedMeta]);
   const handlePrint = useReactToPrint({
     contentRef: printRef,
     documentTitle: `Barangay_Document_${recipientName ? recipientName.replace(/\s+/g, "_") : "Form"}`,
     pageStyle: `@page { size: ${paperSize === "Short" ? "letter" : "A4"} portrait; margin: 0; } html, body { height: 100vh; margin: 0 !important; padding: 0 !important; overflow: hidden; }`,
     onAfterPrint: () => {
-      setConfirmPrintOpen(true);
+      if (!issuedMetaRef.current?.completed) {
+        setReleaseDialogOpen(true);
+      }
     },
+    onPrintError: () => setSnackbar({ open: true, message: "The print window could not open. You can try printing again.", severity: "error" }),
   });
 
-  const handleTriggerPrint = () => {
-    if (!recipientName.trim()) {
-      setSnackbar({
-        open: true,
-        message: "Please enter or select a recipient name before printing.",
-        severity: "warning",
-      });
+  useEffect(() => {
+    if (issuedMeta?.id && pendingPrintRef.current) {
+      pendingPrintRef.current = false;
+      handlePrint();
+    }
+  }, [issuedMeta, handlePrint]);
+
+  const printDetails = useCallback(() => ({
+    resident_id: selectedResident?.id || null,
+    recipient_name: recipientName.trim(),
+    address: address.trim(),
+    civil_status: civilStatus,
+    age: age === "" ? null : age,
+    paper_size: paperSize,
+    document_type: documentType,
+    purpose: purpose.trim() || "General Requirement",
+  }), [selectedResident?.id, recipientName, address, civilStatus, age, paperSize, documentType, purpose]);
+
+  const handleTriggerPrint = async () => {
+    if (preparingPrint || releaseDialogOpen) return;
+    if (!recipientName.trim() || !address.trim()) {
+      setSnackbar({ open: true, message: "Recipient name and address are required before printing.", severity: "warning" });
       return;
     }
-    handlePrint();
+    if (issuedMeta?.revoked) return;
+    if (issuedMeta?.completed) {
+      if (JSON.stringify(printDetails()) !== savedPrintDetailsRef.current) {
+        setSnackbar({ open: true, message: "Issued documents cannot be edited. Use Clear / New to prepare a corrected document.", severity: "warning" });
+        return;
+      }
+      handlePrint();
+      return;
+    }
+    if (!issuedMeta) {
+      handleConfirmPrint();
+      return;
+    }
+    clearTimeout(saveTimerRef.current);
+    setPreparingPrint(true);
+    try {
+      await saveQueueRef.current;
+      await API.patch(`/documents/${issuedMeta.id}/edit/`, printDetails());
+      savedPrintDetailsRef.current = JSON.stringify(printDetails());
+      handlePrint();
+    } catch (error) {
+      setSnackbar({ open: true, message: error.response?.data?.message || "Could not save document changes.", severity: "error" });
+    } finally {
+      setPreparingPrint(false);
+    }
   };
 
-  const handleConfirmPrint = async (success) => {
-    setConfirmPrintOpen(false);
-    if (success) {
-      try {
-        await API.post("/documents/log/", {
-          resident_id: selectedResident?.id || null,
-          recipient_name: recipientName,
-          address: address,
-          document_type: documentType,
-          purpose: purpose || "General Requirement",
-        });
-        setSnackbar({
-          open: true,
-          message: "Document issuance logged to Audit Trails successfully!",
-          severity: "success",
-        });
-      } catch (error) {
-        console.error("Failed to log document:", error);
-        setSnackbar({
-          open: true,
-          message: "Failed to record document log.",
-          severity: "error",
-        });
-      }
+  useEffect(() => {
+    if (!issuedMeta?.id || issuedMeta.completed || issuedMeta.revoked || releaseDialogOpen) return;
+    const details = printDetails();
+    const snapshot = JSON.stringify(details);
+    if (snapshot === savedPrintDetailsRef.current || !details.recipient_name || !details.address) {
+      return;
+    }
+    saveTimerRef.current = setTimeout(() => {
+      const documentId = issuedMeta.id;
+      saveQueueRef.current = saveQueueRef.current.catch(() => {}).then(async () => {
+        await API.patch(`/documents/${documentId}/edit/`, details);
+        if (issuedMetaRef.current?.id === documentId) {
+          savedPrintDetailsRef.current = snapshot;
+        }
+      }).catch(() => {});
+    }, 700);
+    return () => clearTimeout(saveTimerRef.current);
+  }, [issuedMeta?.id, issuedMeta?.completed, issuedMeta?.revoked, releaseDialogOpen, printDetails]);
+
+  const handleConfirmPrint = async () => {
+    if (preparingPrint) return;
+    setPreparingPrint(true);
+    try {
+      const res = await API.post("/documents/log/", printDetails());
+      savedPrintDetailsRef.current = JSON.stringify(printDetails());
+      const meta = {
+        id: res.data?.document_id,
+        controlNumber: res.data?.control_number || "",
+        issuedBy: res.data?.issued_by_name || "",
+        issuedAt: res.data?.issued_at || null,
+        completed: false,
+      };
+      pendingPrintRef.current = true;
+      setIssuedMeta(meta);
+    } catch (error) {
+      console.error("Failed to issue document:", error);
+      setSnackbar({
+        open: true,
+        message: error.response?.data?.message || "Failed to issue document on server.",
+        severity: "error",
+      });
+    } finally {
+      setPreparingPrint(false);
+    }
+  };
+
+  const handleCompleteDocument = async (documentId = issuedMeta?.id) => {
+    if (!documentId || completing) return;
+    setCompleting(true);
+    try {
+      await API.post(`/documents/${documentId}/complete/`);
+      if (issuedMeta?.id === documentId) setIssuedMeta((prev) => ({ ...prev, completed: true }));
+      setReleaseDialogOpen(false);
+      setSnackbar({ open: true, message: "Document marked as issued.", severity: "success" });
+    } catch (error) {
+      setSnackbar({ open: true, message: error.response?.data?.message || "Could not complete document issuance.", severity: "error" });
+    } finally {
+      setCompleting(false);
+    }
+  };
+
+  const handleNotIssued = async () => {
+    if (!issuedMeta?.id) return;
+    try {
+      await API.post(`/documents/${issuedMeta.id}/print-outcome/`);
+      setReleaseDialogOpen(false);
+      setSnackbar({ open: true, message: "Not issued. The control number remains prepared for reprinting.", severity: "info" });
+    } catch (error) {
+      setSnackbar({ open: true, message: error.response?.data?.message || "Could not record the print outcome.", severity: "error" });
     }
   };
 
@@ -214,6 +371,7 @@ function AdminDocuments() {
             variant="contained"
             startIcon={<PrintIcon />}
             onClick={handleTriggerPrint}
+            disabled={preparingPrint || releaseDialogOpen}
             sx={{
               bgcolor: "#9F423C",
               "&:hover": { bgcolor: "#803430" },
@@ -225,10 +383,11 @@ function AdminDocuments() {
               boxShadow: "0 4px 12px rgba(159,66,60,0.25)",
             }}
           >
-            Print Document
+            {preparingPrint ? "Preparing Print..." : issuedMeta ? "Reprint Document" : "Print Document"}
           </Button>
         </Stack>
       </Box>
+
 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "440px 1fr" }, gap: 4 }}>
         {/* LEFT PANE: Form Configuration */}
@@ -241,6 +400,7 @@ function AdminDocuments() {
             bgcolor: "#ffffff",
             boxShadow: "0 1px 3px rgba(0,0,0,0.02)",
             height: "fit-content",
+            pointerEvents: issuedMeta?.completed ? "none" : "auto",
           }}
         >
           <Typography variant="h6" sx={{ fontWeight: 800, color: "#1e293b", mb: 2.5 }}>
@@ -282,17 +442,17 @@ function AdminDocuments() {
               <Autocomplete
                 options={residents}
                 getOptionLabel={(option) =>
-                  `${option.first_name || ""} ${option.middle_name ? option.middle_name + " " : ""}${option.last_name || ""}`.toUpperCase()
+                  `${option.first_name || ""} ${option.middle_name ? option.middle_name + " " : ""}${option.last_name || ""}`.trim()
                 }
                 value={selectedResident}
                 onChange={(_, newValue) => handleResidentSelect(newValue)}
                 renderOption={(props, option) => {
                   const { key, ...restProps } = props;
                   return (
-                    <li key={option.id} {...restProps}>
+                    <li key={key || option.id} {...restProps}>
                       <Box>
                         <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                          {`${option.first_name || ""} ${option.middle_name ? option.middle_name + " " : ""}${option.last_name || ""}`.toUpperCase()}
+                          {`${option.first_name || ""} ${option.middle_name ? option.middle_name + " " : ""}${option.last_name || ""}`.trim()}
                         </Typography>
                         <Typography variant="caption" sx={{ color: "#64748b" }}>
                           {option.address || "No address"} • ID: {option.resident_no || option.id}
@@ -394,9 +554,9 @@ function AdminDocuments() {
 
             <Divider sx={{ my: 0.5 }} />
 
-            {/* Purpose & Payment */}
+            {/* Purpose */}
             <Typography variant="caption" sx={{ fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.5px", display: "block" }}>
-              Purpose & Receipt Details
+              Purpose
             </Typography>
 
             <Autocomplete
@@ -410,26 +570,6 @@ function AdminDocuments() {
               )}
               fullWidth
             />
-
-            <Stack direction="row" spacing={2}>
-              <TextField
-                label="O.R. Number (Optional)"
-                value={orNumber}
-                onChange={(e) => setOrNumber(e.target.value)}
-                placeholder="e.g. 1234567"
-                fullWidth
-                size="small"
-              />
-
-              <TextField
-                label="Amount Paid (Optional)"
-                value={amountPaid}
-                onChange={(e) => setAmountPaid(e.target.value)}
-                placeholder="e.g. 50.00"
-                fullWidth
-                size="small"
-              />
-            </Stack>
           </Stack>
         </Paper>
 
@@ -460,9 +600,10 @@ function AdminDocuments() {
                 ref={printRef}
                 resident={effectiveResident}
                 purpose={purpose}
-                orNumber={orNumber}
-                amountPaid={amountPaid}
                 paperSize={paperSize}
+                controlNumber={issuedMeta?.controlNumber || ""}
+                issuedBy={issuedMeta?.issuedBy || ""}
+                issuedAt={issuedMeta?.issuedAt || null}
               />
             )}
             {documentType === "certificate_of_residency" && (
@@ -470,9 +611,10 @@ function AdminDocuments() {
                 ref={printRef}
                 resident={effectiveResident}
                 purpose={purpose}
-                orNumber={orNumber}
-                amountPaid={amountPaid}
                 paperSize={paperSize}
+                controlNumber={issuedMeta?.controlNumber || ""}
+                issuedBy={issuedMeta?.issuedBy || ""}
+                issuedAt={issuedMeta?.issuedAt || null}
               />
             )}
             {!["certificate_of_indigency", "certificate_of_residency"].includes(documentType) && (
@@ -486,42 +628,39 @@ function AdminDocuments() {
         </Box>
       </Box>
 
-      {/* Confirmation Dialog */}
+      {/* Ask only after the browser print window closes; it cannot report Print versus Cancel. */}
       <Dialog
-        open={confirmPrintOpen}
-        onClose={(_, reason) => {
-          if (reason !== "backdropClick" && reason !== "escapeKeyDown") {
-            setConfirmPrintOpen(false);
-          }
-        }}
+        open={releaseDialogOpen}
+        onClose={() => { }}
         maxWidth="xs"
         fullWidth
         PaperProps={{ sx: { borderRadius: 3, p: 2 } }}
       >
         <DialogTitle sx={{ textAlign: "center", pb: 1 }}>
-          <Typography variant="h6" component="div" sx={{ fontWeight: 800, color: "#1e293b" }}>
-            Confirm Document Issuance
+          <Typography variant="h6" component="div" sx={{ fontWeight: 800, color: "#000000" }}>
+            Was the document issued?
           </Typography>
         </DialogTitle>
         <DialogContent sx={{ textAlign: "center", pt: 1, pb: 3 }}>
           <Typography variant="body2" sx={{ color: "#475569" }}>
-            Did the document print successfully? Confirming will record this official issuance in the system audit logs.
+            Select Yes if the document was issued. Selecting No records the outcome in Audit Trails and keeps it prepared for reprinting.
           </Typography>
         </DialogContent>
         <DialogActions sx={{ justifyContent: "center", gap: 2, pb: 2 }}>
           <Button
-            onClick={() => handleConfirmPrint(false)}
+            onClick={handleNotIssued}
             variant="outlined"
             sx={{ borderRadius: 2, px: 3.5, borderColor: "#cbd5e1", color: "#475569", textTransform: "none", fontWeight: 600 }}
           >
-            No / Cancel
+            No, Not Issued
           </Button>
           <Button
-            onClick={() => handleConfirmPrint(true)}
+            onClick={() => handleCompleteDocument()}
+            disabled={completing}
             variant="contained"
             sx={{ borderRadius: 2, px: 3.5, bgcolor: "#9F423C", "&:hover": { bgcolor: "#803430" }, textTransform: "none", fontWeight: 700 }}
           >
-            Yes, Printed Successfully
+            Yes, Issued
           </Button>
         </DialogActions>
       </Dialog>

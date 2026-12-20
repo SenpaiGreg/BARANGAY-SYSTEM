@@ -6,7 +6,11 @@ import {
   Box,
   Button,
   Dialog,
+  DialogTitle,
   DialogContent,
+  DialogActions,
+  Avatar,
+  Stack,
   TextField,
   InputAdornment,
   Collapse,
@@ -23,6 +27,7 @@ import {
   Chip,
   CircularProgress,
   Alert,
+  Snackbar,
   IconButton,
   Tooltip,
   FormGroup,
@@ -34,8 +39,15 @@ import {
 import AdminPanelSettingsIcon from "@mui/icons-material/AdminPanelSettings";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
+import CloseIcon from "@mui/icons-material/Close";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SearchIcon from "@mui/icons-material/Search";
 import FilterAltOutlinedIcon from "@mui/icons-material/FilterAltOutlined";
+import PersonOffOutlinedIcon from "@mui/icons-material/PersonOffOutlined";
+import HowToRegOutlinedIcon from "@mui/icons-material/HowToRegOutlined";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import API from "../../api/axiosConfig";
 import FilterPanel from "../../components/FilterPanel";
 
@@ -134,7 +146,7 @@ const deactivateBtnSx = {
 // Header style
 const dialogHeaderSx = {
   fontWeight: "bold",
-  color: "#9F423C",
+  color: "#000000",
   textAlign: "center",
   mb: 4,
   letterSpacing: 1,
@@ -151,8 +163,6 @@ const fieldLabelSx = {
 };
 
 function SuperAdminAccount() {
-  const getDefaultPasswordForRole = (role) =>
-    role === "super_admin" ? "superadmin123" : "admin123";
 
   const [accounts, setAccounts] = useState([]);
   const [openDialog, setOpenDialog] = useState(false);
@@ -162,6 +172,7 @@ function SuperAdminAccount() {
   const [tableLoading, setTableLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const [temporaryCredential, setTemporaryCredential] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterAnchor, setFilterAnchor] = useState(null);
   const [filters, setFilters] = useState({ role: [], status: [], sortOrder: "asc" });
@@ -182,7 +193,6 @@ function SuperAdminAccount() {
 
   const [formData, setFormData] = useState({
     username: "",
-    password: getDefaultPasswordForRole("admin"),
     role: "admin",
     first_name: "",
     last_name: "",
@@ -195,6 +205,8 @@ function SuperAdminAccount() {
   const [openUpdateDialog, setOpenUpdateDialog] = useState(false);
   const [openResetPassword, setOpenResetPassword] = useState(false);
   const [openActionConfirm, setOpenActionConfirm] = useState(false);
+  const [statusChangeData, setStatusChangeData] = useState({ reason: "", current_password: "" });
+  const [showStatusPassword, setShowStatusPassword] = useState(false);
   const [confirmAction, setConfirmAction] = useState(""); // "update" | "deactivate" | "resetPassword"
   const [updateFormData, setUpdateFormData] = useState({
     first_name: "",
@@ -205,8 +217,7 @@ function SuperAdminAccount() {
   });
   const [updateFormErrors, setUpdateFormErrors] = useState({});
   const [resetPasswordData, setResetPasswordData] = useState({
-    new_password: "",
-    confirm_password: "",
+    current_password: "",
   });
   const [resetPasswordErrors, setResetPasswordErrors] = useState({});
   const currentSessionUser = useMemo(() => {
@@ -273,7 +284,6 @@ function SuperAdminAccount() {
   const handleOpenDialog = () => {
     setFormData({
       username: "",
-      password: getDefaultPasswordForRole("admin"),
       role: "admin",
       first_name: "",
       last_name: "",
@@ -291,7 +301,6 @@ function SuperAdminAccount() {
     setErrorMsg("");
     setFormData({
       username: "",
-      password: getDefaultPasswordForRole("admin"),
       role: "admin",
       first_name: "",
       last_name: "",
@@ -307,7 +316,6 @@ function SuperAdminAccount() {
         return {
           ...prev,
           role: value,
-          password: getDefaultPasswordForRole(value),
         };
       }
       return {
@@ -345,7 +353,6 @@ function SuperAdminAccount() {
 
       const response = await API.post("/user/create/", {
         username: formData.username,
-        password: formData.password,
         role: formData.role,
         first_name: formData.first_name,
         last_name: formData.last_name,
@@ -353,9 +360,8 @@ function SuperAdminAccount() {
       });
 
       if (response.data.success) {
-        setSuccessMsg(
-          `✓ ${formData.role === "super_admin" ? "Super Admin" : "Admin"} account created. Default password: ${response.data.default_password || formData.password}`,
-        );
+        setTemporaryCredential({ username: formData.username, password: response.data.temporary_password });
+        setSuccessMsg("Account created. Share the temporary password privately.");
         setOpenConfirm(false);
         handleCloseDialog();
         setOpenOverview(false);
@@ -463,7 +469,36 @@ function SuperAdminAccount() {
 
 
 
+  const isOwnAccount = useMemo(() => {
+    if (!selectedAccount) return false;
+    let sessionUser = currentSessionUser;
+    try {
+      const latest = JSON.parse(localStorage.getItem("user") || "{}");
+      if (latest && (latest.id || latest.username)) sessionUser = latest;
+    } catch {
+      /* fallback to currentSessionUser */
+    }
+    if (sessionUser?.id && selectedAccount.id && Number(sessionUser.id) === Number(selectedAccount.id)) {
+      return true;
+    }
+    if (
+      sessionUser?.username &&
+      selectedAccount.username &&
+      String(sessionUser.username).toLowerCase() === String(selectedAccount.username).toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  }, [selectedAccount, currentSessionUser]);
+
   const handleDeactivateFromUpdate = () => {
+    if (isOwnAccount && selectedAccount?.is_active) {
+      setErrorMsg("You cannot deactivate your own signed-in Super Admin account.");
+      return;
+    }
+    setStatusChangeData({ reason: "", current_password: "" });
+    setShowStatusPassword(false);
+    setErrorMsg("");
     setConfirmAction("deactivate");
     setOpenActionConfirm(true);
   };
@@ -474,11 +509,13 @@ function SuperAdminAccount() {
       setErrorMsg("");
       const response = await API.post(
         `/user/${selectedAccount.id}/deactivate/`,
+        statusChangeData,
       );
       if (response.data.success) {
         const action = response.data.is_active ? "activated" : "deactivated";
         setSuccessMsg(`✓ Account ${action} successfully!`);
         setOpenActionConfirm(false);
+        setStatusChangeData({ reason: "", current_password: "" });
         setOpenUpdateDialog(false);
         setSelectedAccount(null);
         fetchAdminAccounts();
@@ -500,7 +537,7 @@ function SuperAdminAccount() {
   // ===== Reset Password Handlers =====
 
   const handleOpenResetPassword = () => {
-    setResetPasswordData({ new_password: "", confirm_password: "" });
+    setResetPasswordData({ current_password: "" });
     setResetPasswordErrors({});
     setErrorMsg("");
     setOpenResetPassword(true);
@@ -523,17 +560,8 @@ function SuperAdminAccount() {
 
   const validateResetPassword = () => {
     const errors = {};
-    if (!resetPasswordData.new_password.trim()) {
-      errors.new_password = "New password is required";
-    } else if (resetPasswordData.new_password.length < 6) {
-      errors.new_password = "Password must be at least 6 characters";
-    }
-    if (!resetPasswordData.confirm_password.trim()) {
-      errors.confirm_password = "Please confirm your password";
-    } else if (
-      resetPasswordData.new_password !== resetPasswordData.confirm_password
-    ) {
-      errors.confirm_password = "Passwords do not match";
+    if (!resetPasswordData.current_password) {
+      errors.current_password = "Enter your current password";
     }
     setResetPasswordErrors(errors);
     return Object.keys(errors).length === 0;
@@ -552,14 +580,16 @@ function SuperAdminAccount() {
       const response = await API.post(
         `/user/${selectedAccount.id}/reset-password/`,
         {
-          new_password: resetPasswordData.new_password,
+          current_password: resetPasswordData.current_password,
         },
       );
       if (response.data.success) {
-        setSuccessMsg("✓ Password reset successfully!");
+        setTemporaryCredential({ username: selectedAccount.username, password: response.data.temporary_password });
+        setSuccessMsg("Temporary password generated. Share it privately.");
         setOpenActionConfirm(false);
         setOpenResetPassword(false);
-        setResetPasswordData({ new_password: "", confirm_password: "" });
+        setResetPasswordData({ current_password: "" });
+        fetchAdminAccounts();
       } else {
         setErrorMsg(response.data.message || "Failed to reset password.");
       }
@@ -575,7 +605,13 @@ function SuperAdminAccount() {
 
   const handleActionConfirm = () => {
     if (confirmAction === "update") handleConfirmUpdate();
-    else if (confirmAction === "deactivate") handleConfirmDeactivate();
+    else if (confirmAction === "deactivate") {
+      if (!statusChangeData.reason.trim() || !statusChangeData.current_password) {
+        setErrorMsg("Enter a reason and your current password.");
+        return;
+      }
+      handleConfirmDeactivate();
+    }
     else if (confirmAction === "resetPassword") handleConfirmResetPassword();
   };
 
@@ -584,7 +620,7 @@ function SuperAdminAccount() {
     if (confirmAction === "deactivate") {
       return selectedAccount?.is_active ? "DEACTIVATE" : "ACTIVATE";
     }
-    if (confirmAction === "resetPassword") return "RESET PASSWORD";
+    if (confirmAction === "resetPassword") return "GENERATE TEMPORARY PASSWORD";
     return "CONFIRM";
   };
 
@@ -598,6 +634,7 @@ function SuperAdminAccount() {
 
   const getAccountStatus = useCallback((account) => {
     if (!account.is_active) return "Deactivated";
+    if (account.requires_password_change) return "Pending Setup";
 
     const isCurrentLoggedInUser =
       (currentSessionUser?.id && currentSessionUser.id === account.id) ||
@@ -621,6 +658,7 @@ function SuperAdminAccount() {
     if (status === "Offline") {
       return { label: "Offline", color: "warning", variant: "outlined" };
     }
+    if (status === "Pending Setup") return { label: "Pending Setup", color: "warning", variant: "filled" };
     return { label: "Deactivated", color: "default", variant: "outlined" };
   };
 
@@ -807,31 +845,43 @@ function SuperAdminAccount() {
         open={Boolean(filterAnchor)}
         anchorEl={filterAnchor}
         onClose={() => setFilterAnchor(null)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-        transformOrigin={{ vertical: 'top', horizontal: 'center' }}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        marginThreshold={12}
         disableScrollLock
         transitionDuration={0}
         slotProps={{
           paper: {
             sx: {
               mt: 1,
-              borderRadius: 0,
-              boxShadow: "0 4px 20px rgba(0,0,0,0.1)",
-              border: "1px solid rgba(159,66,60,0.12)",
+              borderRadius: 1.5,
+              boxShadow: "0 4px 20px rgba(0,0,0,0.12)",
+              border: "1px solid rgba(159,66,60,0.16)",
               bgcolor: "#fbf7f6",
+              maxWidth: "calc(100vw - 24px)",
+              maxHeight: "min(78vh, 620px)",
+              overflowY: "auto",
+              overflowX: "hidden",
             }
           }
         }}
       >
         <Box
           sx={{
-            p: 1.5,
-            width: { xs: 240, sm: 260 },
-            maxWidth: "100%",
+            p: { xs: 1.5, sm: 2 },
+            width: "min(440px, calc(100vw - 24px))",
+            boxSizing: "border-box",
             position: "relative",
           }}
         >
-          <Grid container spacing={1} justifyContent="flex-start">
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" },
+              gap: 1.25,
+              alignItems: "stretch",
+            }}
+          >
             {[
               {
                 label: "Role",
@@ -842,141 +892,173 @@ function SuperAdminAccount() {
               {
                 label: "Status",
                 name: "status",
-                options: ["Active", "Offline", "Deactivated"],
-                labels: { "Active": "Active", "Offline": "Offline", "Deactivated": "Deactivated" },
+                options: ["Active", "Offline", "Pending Setup", "Deactivated"],
+                labels: { "Active": "Active", "Offline": "Offline", "Pending Setup": "Pending Setup", "Deactivated": "Deactivated" },
               },
             ].map((f) => (
-              <Grid item xs={6} key={f.name}>
-                <Box sx={{ mb: 1.5 }}>
-                  <Typography
-                    variant="body2"
-                    sx={{ fontWeight: 700, color: "#333", mb: 0.2, fontSize: "0.65rem", textTransform: "uppercase" }}
-                  >
-                    {f.label}
-                  </Typography>
-                  <FormGroup>
+              <Box
+                key={f.name}
+                sx={{
+                  p: 1.25,
+                  bgcolor: "#fff",
+                  border: "1px solid #eedcdc",
+                  borderRadius: 1.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  height: "100%",
+                  boxSizing: "border-box",
+                }}
+              >
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: 700, color: "#111", mb: 0.4, fontSize: "0.68rem", textTransform: "uppercase" }}
+                >
+                  {f.label}
+                </Typography>
+                <FormGroup>
+                  <FormControlLabel
+                    sx={{
+                      m: 0,
+                      mb: 0.3,
+                      "& .MuiFormControlLabel-label": {
+                        fontWeight: 700,
+                        color: "#4a4a4a",
+                        fontSize: "0.7rem",
+                      },
+                    }}
+                    control={
+                      <Checkbox
+                        size="small"
+                        sx={{
+                          color: "#9F423C",
+                          padding: "2px 4px 2px 0",
+                          "& .MuiSvgIcon-root": { fontSize: "1rem" },
+                          "&.Mui-checked": { color: "#9F423C" },
+                        }}
+                        checked={
+                          Array.isArray(filters[f.name]) &&
+                          f.options.length > 0 &&
+                          f.options.every((opt) => filters[f.name].includes(opt))
+                        }
+                        onChange={(e) => toggleSelectAllFilter(f.name, e.target.checked, f.options)}
+                      />
+                    }
+                    label="Select All"
+                  />
+                  {f.options.map((opt) => (
                     <FormControlLabel
+                      key={opt}
                       sx={{
+                        m: 0,
                         "& .MuiFormControlLabel-label": {
-                          fontWeight: 700,
-                          color: "#4a4a4a",
+                          fontWeight: 500,
+                          color: "#222",
                           fontSize: "0.7rem",
                         },
-                        mb: 0.5,
                       }}
                       control={
                         <Checkbox
                           size="small"
                           sx={{
                             color: "#9F423C",
-                            padding: "2px 6px",
-                            "& .MuiSvgIcon-root": { fontSize: "1.1rem" },
+                            padding: "2px 4px 2px 0",
+                            "& .MuiSvgIcon-root": { fontSize: "0.98rem" },
                             "&.Mui-checked": { color: "#9F423C" },
                           }}
-                          checked={
-                            Array.isArray(filters[f.name]) &&
-                            f.options.length > 0 &&
-                            f.options.every((opt) =>
-                              filters[f.name].includes(opt),
-                            )
-                          }
-                          onChange={(e) =>
-                            toggleSelectAllFilter(
-                              f.name,
-                              e.target.checked,
-                              f.options,
-                            )
-                          }
+                          checked={Array.isArray(filters[f.name]) && filters[f.name].includes(opt)}
+                          onChange={() => handleFilterToggle(f.name, opt)}
                         />
                       }
-                      label="Select All"
+                      label={f.labels ? f.labels[opt] : opt}
                     />
-                    {f.options.map((opt) => (
-                      <FormControlLabel
-                        key={opt}
-                        sx={{
-                          "& .MuiFormControlLabel-label": {
-                            fontWeight: 500,
-                            color: "#333",
-                            fontSize: "0.7rem",
-                            textTransform: "capitalize",
-                          },
-                        }}
-                        control={
-                          <Checkbox
-                            size="small"
-                            sx={{
-                              color: "#9F423C",
-                              padding: "2px 6px",
-                              "& .MuiSvgIcon-root": { fontSize: "1rem" },
-                              "&.Mui-checked": { color: "#9F423C" },
-                            }}
-                            checked={
-                              Array.isArray(filters[f.name]) &&
-                              filters[f.name].includes(opt)
-                            }
-                            onChange={() => handleFilterToggle(f.name, opt)}
-                          />
-                        }
-                        label={f.labels ? f.labels[opt] : opt}
-                      />
-                    ))}
-                  </FormGroup>
-                </Box>
-              </Grid>
-            ))}
-            <Grid item xs={12}>
-              <Box sx={{ mb: 1, mt: 1 }}>
-                <Typography variant="body2" sx={{ fontWeight: 700, color: "#333", mb: 0.5, fontSize: "0.65rem", textTransform: "uppercase" }}>
-                  Sort Order
-                </Typography>
-                <RadioGroup
-                  value={filters.sortOrder || "asc"}
-                  onChange={(e) => setFilters((prev) => ({ ...prev, sortOrder: e.target.value }))}
-                >
-                  <FormControlLabel
-                    value="asc"
-                    sx={{
-                      "& .MuiFormControlLabel-label": {
-                        fontWeight: 500,
-                        color: "#333",
-                        fontSize: "0.7rem",
-                      },
-                    }}
-                    control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1.1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 6px" }} />}
-                    label="Ascending"
-                  />
-                  <FormControlLabel
-                    value="desc"
-                    sx={{
-                      "& .MuiFormControlLabel-label": {
-                        fontWeight: 500,
-                        color: "#333",
-                        fontSize: "0.7rem",
-                      },
-                    }}
-                    control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1.1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 6px" }} />}
-                    label="Descending"
-                  />
-                </RadioGroup>
+                  ))}
+                </FormGroup>
               </Box>
-            </Grid>
-          </Grid>
-          
-          <Box sx={{ mt: 3, display: "flex", justifyContent: "center" }}>
+            ))}
+
+            <Box
+              sx={{
+                p: 1.25,
+                bgcolor: "#fff",
+                border: "1px solid #eedcdc",
+                borderRadius: 1.5,
+                display: "flex",
+                flexDirection: "column",
+                height: "100%",
+                boxSizing: "border-box",
+              }}
+            >
+              <Typography
+                variant="body2"
+                sx={{ fontWeight: 700, color: "#111", mb: 0.4, fontSize: "0.68rem", textTransform: "uppercase" }}
+              >
+                Sort Order
+              </Typography>
+              <RadioGroup
+                value={filters.sortOrder || "asc"}
+                onChange={(e) => setFilters((prev) => ({ ...prev, sortOrder: e.target.value }))}
+              >
+                <FormControlLabel
+                  value="asc"
+                  sx={{
+                    m: 0,
+                    "& .MuiFormControlLabel-label": {
+                      fontWeight: 500,
+                      color: "#222",
+                      fontSize: "0.7rem",
+                    },
+                  }}
+                  control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 4px 2px 0" }} />}
+                  label="Ascending"
+                />
+                <FormControlLabel
+                  value="desc"
+                  sx={{
+                    m: 0,
+                    "& .MuiFormControlLabel-label": {
+                      fontWeight: 500,
+                      color: "#222",
+                      fontSize: "0.7rem",
+                    },
+                  }}
+                  control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 4px 2px 0" }} />}
+                  label="Descending"
+                />
+              </RadioGroup>
+            </Box>
+          </Box>
+
+          <Box sx={{ mt: 2, pb: 0.5, display: "flex", justifyContent: "center", gap: 1.5 }}>
             <Button
               onClick={() => {
                 setFilters({ role: [], status: [], sortOrder: "asc" });
-                setFilterAnchor(null);
               }}
               sx={{
-                color: "#666",
                 textTransform: "none",
-                fontWeight: 600,
-                "&:hover": { bgcolor: "rgba(0,0,0,0.05)" },
+                borderRadius: "8px",
+                border: "1px solid #9F423C",
+                color: "#9F423C",
+                fontWeight: 700,
+                px: 3.5,
+                "&:hover": { bgcolor: "#fbeeee", borderColor: "#803430" },
               }}
             >
               Clear Filters
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => setFilterAnchor(null)}
+              sx={{
+                textTransform: "none",
+                borderRadius: "8px",
+                bgcolor: "#9F423C",
+                color: "#fff",
+                fontWeight: 700,
+                px: 3.5,
+                "&:hover": { bgcolor: "#803430" },
+              }}
+            >
+              Close
             </Button>
           </Box>
         </Box>
@@ -1003,8 +1085,7 @@ function SuperAdminAccount() {
           </Typography>
         </Paper>
       ) : (
-        <TableContainer
-          component={Paper}
+        <Paper
           elevation={0}
           sx={{
             borderRadius: 2.5,
@@ -1014,7 +1095,8 @@ function SuperAdminAccount() {
             boxShadow: "0 1px 3px rgba(0,0,0,0.02)",
           }}
         >
-          <Table>
+          <TableContainer sx={{ width: "100%", overflowX: "auto" }}>
+          <Table sx={{ minWidth: 850 }}>
             <TableHead>
               <TableRow sx={{ backgroundColor: "#f8fafc" }}>
                 {[
@@ -1159,17 +1241,22 @@ function SuperAdminAccount() {
               </TableBody>
             </Table>
           </TableContainer>
+        </Paper>
         )}
 
       {/* ===== Create Account Dialog ===== */}
       <Dialog
         open={openDialog}
-        onClose={handleCloseDialog}
+        onClose={() => {}}
         maxWidth="sm"
         fullWidth
         PaperProps={{ sx: dialogPaperSx }}
       >
-        <DialogContent sx={{ pt: 4, pb: 4 }}>
+        <DialogContent sx={{ pt: 4, pb: 4, position: "relative" }}>
+          <IconButton aria-label="Close add account" onClick={handleCloseDialog}
+            sx={{ position: "absolute", top: 12, right: 12, color: "#555", minWidth: 44, minHeight: 44 }}>
+            <CloseIcon />
+          </IconButton>
           <Typography variant="h5" sx={dialogHeaderSx}>
             CREATE NEW ACCOUNT
           </Typography>
@@ -1271,28 +1358,9 @@ function SuperAdminAccount() {
               )}
             </Box>
 
-            {/* Password */}
-            <Box>
-              <Typography variant="body2" sx={fieldLabelSx}>
-                Password
-              </Typography>
-              <TextField
-                name="password"
-                type="password"
-                value={formData.password}
-                fullWidth
-                variant="outlined"
-                disabled
-                autoComplete="new-password"
-                sx={textFieldSx(false)}
-              />
-              <Typography
-                variant="caption"
-                sx={{ color: "#666", mt: 0.5, display: "block" }}
-              >
-                Default password is set automatically by role.
-              </Typography>
-            </Box>
+            <Typography variant="body2" sx={{ color: "#555" }}>
+              A unique temporary password will be shown once after creation.
+            </Typography>
 
             {/* Create Button */}
             <Button
@@ -1318,27 +1386,28 @@ function SuperAdminAccount() {
       {/* ===== Overview Dialog (for Create Account) ===== */}
       <Dialog
         open={openOverview}
-        onClose={() => setOpenOverview(false)}
+        onClose={() => {}}
         maxWidth="sm"
         fullWidth
         PaperProps={{ sx: dialogPaperSx }}
       >
-        <Box sx={{ p: 3, position: "relative" }}>
+        <Box sx={{ px: 3, pt: 2, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <Button
+            startIcon={<ArrowBackIcon />}
             onClick={() => {
               setOpenOverview(false);
               setOpenDialog(true);
             }}
-            sx={{
-              position: "absolute",
-              top: 16,
-              left: 16,
-              color: "#666",
-              "&:hover": { color: "#000" },
-            }}
+            variant="outlined"
+            sx={{ minHeight: 44, borderColor: "#9F423C", color: "#9F423C", fontWeight: 700,
+              textTransform: "none", "&:hover": { borderColor: "#803430", bgcolor: "#F9F3F3" } }}
           >
-            ← Back
+            Back to form
           </Button>
+          <IconButton aria-label="Close account overview" onClick={handleCloseDialog}
+            sx={{ color: "#555", minWidth: 44, minHeight: 44 }}>
+            <CloseIcon />
+          </IconButton>
         </Box>
 
         <DialogContent sx={{ pt: 2, pb: 4 }}>
@@ -1356,7 +1425,6 @@ function SuperAdminAccount() {
               },
               { label: "Email", value: formData.email },
               { label: "Username", value: formData.username },
-              { label: "Password", value: formData.password, type: "password" },
             ].map((field) => (
               <Box key={field.label}>
                 <Typography
@@ -1420,7 +1488,7 @@ function SuperAdminAccount() {
 
           <Typography
             variant="h6"
-            sx={{ fontWeight: "bold", color: "#333", mb: 3 }}
+            sx={{ fontWeight: 800, color: "#222", mb: 1 }}
           >
             CREATE ACCOUNT
           </Typography>
@@ -1459,11 +1527,13 @@ function SuperAdminAccount() {
               variant="outlined"
               disabled={loading}
               sx={{
-                borderColor: "#bbb",
-                color: "#333",
-                fontWeight: 700,
+                textTransform: "none",
+                borderRadius: 2,
+                fontWeight: 600,
+                color: "#64748b",
+                borderColor: "#cbd5e1",
                 px: 4,
-                "&:hover": { borderColor: "#999", backgroundColor: "#f9f9f9" },
+                "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
               }}
             >
               Cancel
@@ -1474,13 +1544,18 @@ function SuperAdminAccount() {
 
       {/* ===== Update Account Dialog ===== */}
       <Dialog
-        open={openUpdateDialog}
-        onClose={() => !loading && setOpenUpdateDialog(false)}
+        open={openUpdateDialog && !openActionConfirm && !openResetPassword}
+        onClose={() => {}}
         maxWidth="sm"
         fullWidth
         PaperProps={{ sx: dialogPaperSx }}
       >
-        <DialogContent sx={{ pt: 4, pb: 4 }}>
+        <DialogContent sx={{ pt: 4, pb: 4, position: "relative" }}>
+          <IconButton aria-label="Close update account" disabled={loading}
+            onClick={() => setOpenUpdateDialog(false)}
+            sx={{ position: "absolute", top: 12, right: 12, color: "#555", minWidth: 44, minHeight: 44 }}>
+            <CloseIcon />
+          </IconButton>
           <Typography variant="h5" sx={dialogHeaderSx}>
             UPDATE ACCOUNT
           </Typography>
@@ -1492,6 +1567,12 @@ function SuperAdminAccount() {
               onClose={() => setErrorMsg("")}
             >
               {errorMsg}
+            </Alert>
+          )}
+
+          {selectedAccount && !selectedAccount.is_active && selectedAccount.deactivation_reason && (
+            <Alert severity="info" sx={{ mb: 2, textAlign: "left" }}>
+              Deactivation reason: {selectedAccount.deactivation_reason}
             </Alert>
           )}
 
@@ -1638,7 +1719,7 @@ function SuperAdminAccount() {
                   fontWeight: 500,
                 }}
               >
-                Reset password?
+                Generate new temporary password
               </Typography>
             </Box>
 
@@ -1660,28 +1741,47 @@ function SuperAdminAccount() {
               )}
             </Button>
 
-            {/* DEACTIVATE / ACTIVATE Button */}
-            <Button
-              onClick={handleDeactivateFromUpdate}
-              variant="outlined"
-              disabled={loading}
-              fullWidth
-              sx={
-                selectedAccount?.is_active
-                  ? deactivateBtnSx
-                  : {
-                      ...deactivateBtnSx,
-                      color: "#2e7d32",
-                      borderColor: "#2e7d32",
-                      "&:hover": {
-                        backgroundColor: "#e8f5e9",
-                        borderColor: "#1b5e20",
-                      },
-                    }
-              }
-            >
-              {selectedAccount?.is_active ? "DEACTIVATE" : "ACTIVATE"}
-            </Button>
+            {/* DEACTIVATE / ACTIVATE Button (Hidden for signed-in Super Admin's own account) */}
+            {isOwnAccount && selectedAccount?.is_active ? (
+              <Typography
+                variant="caption"
+                sx={{
+                  display: "block",
+                  textAlign: "center",
+                  color: "#64748b",
+                  bgcolor: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 1.5,
+                  py: 1,
+                  px: 1.5,
+                  fontWeight: 600,
+                }}
+              >
+                You cannot deactivate your own signed-in Super Admin account.
+              </Typography>
+            ) : (
+              <Button
+                onClick={handleDeactivateFromUpdate}
+                variant="outlined"
+                disabled={loading}
+                fullWidth
+                sx={
+                  selectedAccount?.is_active
+                    ? deactivateBtnSx
+                    : {
+                        ...deactivateBtnSx,
+                        color: "#2e7d32",
+                        borderColor: "#2e7d32",
+                        "&:hover": {
+                          backgroundColor: "#e8f5e9",
+                          borderColor: "#1b5e20",
+                        },
+                      }
+                }
+              >
+                {selectedAccount?.is_active ? "DEACTIVATE" : "ACTIVATE"}
+              </Button>
+            )}
           </Box>
         </DialogContent>
       </Dialog>
@@ -1710,58 +1810,24 @@ function SuperAdminAccount() {
           )}
 
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
-            {/* New Password */}
             <Box>
               <Typography variant="body2" sx={fieldLabelSx}>
-                New Password
+                Your Current Password
               </Typography>
               <TextField
-                name="new_password"
+                name="current_password"
                 type="password"
-                value={resetPasswordData.new_password}
+                value={resetPasswordData.current_password}
                 onChange={handleResetPasswordInputChange}
                 fullWidth
-                variant="outlined"
-                placeholder="Enter new password"
-                autoComplete="new-password"
-                sx={textFieldSx(resetPasswordErrors.new_password)}
+                autoComplete="current-password"
+                placeholder="Confirm your password"
+                error={!!resetPasswordErrors.current_password}
+                helperText={resetPasswordErrors.current_password}
+                sx={textFieldSx(resetPasswordErrors.current_password)}
               />
-              {resetPasswordErrors.new_password && (
-                <Typography
-                  variant="caption"
-                  sx={{ color: "#d32f2f", mt: 0.5, display: "block" }}
-                >
-                  {resetPasswordErrors.new_password}
-                </Typography>
-              )}
             </Box>
-
-            {/* Confirm Password */}
-            <Box>
-              <Typography variant="body2" sx={fieldLabelSx}>
-                Confirm Password
-              </Typography>
-              <TextField
-                name="confirm_password"
-                type="password"
-                value={resetPasswordData.confirm_password}
-                onChange={handleResetPasswordInputChange}
-                fullWidth
-                variant="outlined"
-                placeholder="Confirm new password"
-                autoComplete="new-password"
-                sx={textFieldSx(resetPasswordErrors.confirm_password)}
-              />
-              {resetPasswordErrors.confirm_password && (
-                <Typography
-                  variant="caption"
-                  sx={{ color: "#d32f2f", mt: 0.5, display: "block" }}
-                >
-                  {resetPasswordErrors.confirm_password}
-                </Typography>
-              )}
-            </Box>
-
+            <Typography variant="body2" sx={{ color: "#555" }}>A new temporary password will be shown once. The previous password will stop working.</Typography>
             {/* Reset Password Button */}
             <Button
               onClick={handleResetPasswordClick}
@@ -1776,7 +1842,7 @@ function SuperAdminAccount() {
                   Resetting...
                 </>
               ) : (
-                "RESET PASSWORD"
+                "GENERATE TEMPORARY PASSWORD"
               )}
             </Button>
           </Box>
@@ -1784,79 +1850,463 @@ function SuperAdminAccount() {
       </Dialog>
 
       {/* ===== Reusable Action Confirmation Dialog ===== */}
+      <Dialog open={Boolean(temporaryCredential)} onClose={() => {}} maxWidth="xs" fullWidth>
+        <DialogContent sx={{ p: 3 }}>
+          <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>Temporary Password</Typography>
+          <Typography variant="body2" sx={{ mb: 2 }}>
+            For {temporaryCredential?.username}. Give this password privately to the account holder.
+            It is shown only now and must be changed on first login.
+          </Typography>
+          <TextField label="Temporary password" value={temporaryCredential?.password || ""}
+            fullWidth InputProps={{ readOnly: true }} sx={{ mb: 2 }} />
+          <Button variant="contained" fullWidth sx={primaryBtnSx}
+            onClick={() => setTemporaryCredential(null)}>Done</Button>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={openActionConfirm}
-        onClose={() => !loading && setOpenActionConfirm(false)}
-        maxWidth="xs"
+        onClose={() => {
+          if (!loading) {
+            setOpenActionConfirm(false);
+            setShowStatusPassword(false);
+          }
+        }}
+        maxWidth={confirmAction === "deactivate" ? "sm" : "xs"}
+        fullWidth
         PaperProps={{
           sx: {
-            borderRadius: 2,
-            boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
-            minWidth: "300px",
+            borderRadius: 3,
+            boxShadow: "0 12px 40px rgba(0, 0, 0, 0.14)",
+            overflow: "hidden",
           },
         }}
       >
-        <DialogContent sx={{ pt: 3, pb: 3, textAlign: "center" }}>
-          {errorMsg && openActionConfirm && (
-            <Alert
-              severity="error"
-              sx={{ mb: 3, borderRadius: 1 }}
-              onClose={() => setErrorMsg("")}
-            >
-              {errorMsg}
-            </Alert>
-          )}
-
-          <Typography
-            variant="h6"
-            sx={{ fontWeight: "bold", color: "#333", mb: 3 }}
-          >
-            {getConfirmHeader()}
-          </Typography>
-
-          <Typography variant="body1" sx={{ color: "#666", mb: 4 }}>
-            Are you sure you want to proceed with this action?
-          </Typography>
-
-          <Box sx={{ display: "flex", gap: 2, justifyContent: "center" }}>
-            <Button
-              onClick={handleActionConfirm}
-              variant="contained"
-              disabled={loading}
+        {confirmAction === "deactivate" ? (
+          <>
+            <DialogTitle
               sx={{
-                backgroundColor: "#a84444",
-                color: "white",
-                fontWeight: 600,
-                px: 4,
-                "&:hover": { backgroundColor: "#8b3a3a" },
+                p: 2.5,
+                pb: 2,
+                borderBottom: "1px solid #f0f0f0",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 1.5,
               }}
             >
-              {loading ? (
-                <>
-                  <CircularProgress size={18} sx={{ mr: 1, color: "white" }} />
-                  Confirming...
-                </>
-              ) : (
-                "Confirm"
-              )}
-            </Button>
-            <Button
-              onClick={() => setOpenActionConfirm(false)}
-              variant="outlined"
-              disabled={loading}
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                <Box
+                  sx={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 2,
+                    bgcolor: "#f8fafc",
+                    border: "1px solid #f1f5f9",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: selectedAccount?.is_active ? "#dc2626" : "#059669",
+                    flexShrink: 0,
+                  }}
+                >
+                  {selectedAccount?.is_active ? (
+                    <PersonOffOutlinedIcon sx={{ fontSize: 21 }} />
+                  ) : (
+                    <HowToRegOutlinedIcon sx={{ fontSize: 21 }} />
+                  )}
+                </Box>
+                <Box>
+                  <Typography sx={{ fontWeight: 800, fontSize: "1.15rem", color: "#000000", lineHeight: 1.25 }}>
+                    {selectedAccount?.is_active ? "Deactivate Account" : "Reactivate Account"}
+                  </Typography>
+                  <Typography variant="body2" sx={{ color: "#64748b", fontSize: "0.83rem", mt: 0.25 }}>
+                    {selectedAccount?.is_active
+                      ? "Temporarily revoke portal sign-in access for this account."
+                      : "Restore portal sign-in access for this account."}
+                  </Typography>
+                </Box>
+              </Box>
+              <IconButton
+                size="small"
+                disabled={loading}
+                onClick={() => {
+                  if (!loading) {
+                    setOpenActionConfirm(false);
+                    setShowStatusPassword(false);
+                  }
+                }}
+                sx={{ color: "#64748b" }}
+              >
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </DialogTitle>
+
+            <DialogContent sx={{ p: 3, "&.MuiDialogContent-root": { pt: 3 } }}>
+              <Stack spacing={2}>
+                {errorMsg && openActionConfirm && (
+                  <Alert
+                    severity="error"
+                    sx={{ borderRadius: 2 }}
+                    onClose={() => setErrorMsg("")}
+                  >
+                    {errorMsg}
+                  </Alert>
+                )}
+
+                {/* Target Account Summary Card */}
+                <Box
+                  sx={{
+                    bgcolor: "#fbf7f6",
+                    border: "1px solid #ead8d6",
+                    borderRadius: 2,
+                    p: 2,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 1.5,
+                  }}
+                >
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                    <Avatar
+                      src={selectedAccount?.profile_picture_url || undefined}
+                      sx={{
+                        width: 44,
+                        height: 44,
+                        bgcolor: "#9F423C",
+                        fontWeight: 700,
+                        fontSize: "0.95rem",
+                      }}
+                    >
+                      {`${selectedAccount?.first_name?.[0] || ""}${selectedAccount?.last_name?.[0] || ""}`.toUpperCase() ||
+                        (selectedAccount?.username?.[0] || "U").toUpperCase()}
+                    </Avatar>
+                    <Box>
+                      <Typography sx={{ fontWeight: 700, fontSize: "0.95rem", color: "#000000", lineHeight: 1.25 }}>
+                        {`${selectedAccount?.first_name || ""} ${selectedAccount?.last_name || ""}`.trim() ||
+                          selectedAccount?.username ||
+                          "Selected Account"}
+                      </Typography>
+                      <Typography sx={{ fontSize: "0.8rem", color: "#64748b", fontWeight: 500 }}>
+                        @{selectedAccount?.username || "account"}
+                        {selectedAccount?.email ? ` • ${selectedAccount.email}` : ""}
+                      </Typography>
+                    </Box>
+                  </Box>
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Chip
+                      size="small"
+                      label={getRoleLabel(selectedAccount?.role)}
+                      sx={{
+                        fontWeight: 700,
+                        fontSize: "0.72rem",
+                        bgcolor: "#fff",
+                        border: "1px solid #e2e8f0",
+                        color: "#334155",
+                      }}
+                    />
+                    <Chip
+                      size="small"
+                      label={selectedAccount?.is_active ? "Currently Active" : "Deactivated"}
+                      sx={{
+                        fontWeight: 700,
+                        fontSize: "0.72rem",
+                        bgcolor: selectedAccount?.is_active ? "#ecfdf5" : "#fef2f2",
+                        color: selectedAccount?.is_active ? "#047857" : "#b91c1c",
+                        border: selectedAccount?.is_active ? "1px solid #a7f3d0" : "1px solid #fecaca",
+                      }}
+                    />
+                  </Stack>
+                </Box>
+
+                <Alert
+                  severity={selectedAccount?.is_active ? "warning" : "success"}
+                  sx={{ borderRadius: 2 }}
+                >
+                  {selectedAccount?.is_active
+                    ? "Once deactivated, this account holder will immediately lose sign-in access until reactivated by a Super Admin."
+                    : "Once reactivated, this account holder will be able to sign in to the portal again."}
+                </Alert>
+
+                {!selectedAccount?.is_active && selectedAccount?.deactivation_reason && (
+                  <Box
+                    sx={{
+                      p: 1.75,
+                      borderRadius: 2,
+                      bgcolor: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                    }}
+                  >
+                    <Typography
+                      sx={{
+                        fontSize: "0.73rem",
+                        fontWeight: 700,
+                        textTransform: "uppercase",
+                        letterSpacing: "0.04em",
+                        color: "#64748b",
+                        mb: 0.4,
+                      }}
+                    >
+                      Previous Deactivation Reason
+                    </Typography>
+                    <Typography variant="body2" sx={{ color: "#1e293b", fontWeight: 500, overflowWrap: "anywhere" }}>
+                      {selectedAccount.deactivation_reason}
+                    </Typography>
+                  </Box>
+                )}
+
+                {/* Reason Input */}
+                <Box>
+                  <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", mb: 0.6 }}>
+                    <Typography sx={{ fontSize: "0.85rem", fontWeight: 700, color: "#000000" }}>
+                      {selectedAccount?.is_active ? "Reason for Deactivation" : "Reason for Reactivation"}{" "}
+                      <Box component="span" sx={{ color: "#dc2626" }}>*</Box>
+                    </Typography>
+                    <Typography sx={{ fontSize: "0.75rem", color: "#64748b", fontWeight: 600 }}>
+                      {statusChangeData.reason.length} / 500
+                    </Typography>
+                  </Box>
+                  <TextField
+                    value={statusChangeData.reason}
+                    multiline
+                    minRows={2}
+                    maxRows={4}
+                    fullWidth
+                    required
+                    placeholder={
+                      selectedAccount?.is_active
+                        ? "e.g., End of staff assignment or temporary leave"
+                        : "e.g., Returned to active barangay duty"
+                    }
+                    inputProps={{ maxLength: 500 }}
+                    helperText="Recorded in Audit Trails for accountability."
+                    onChange={(event) => {
+                      setStatusChangeData((prev) => ({ ...prev, reason: event.target.value }));
+                      setErrorMsg("");
+                    }}
+                    sx={{
+                      "& .MuiOutlinedInput-root": {
+                        borderRadius: 2,
+                        bgcolor: "#fff",
+                        "&.Mui-focused fieldset": { borderColor: "#9F423C" },
+                      },
+                      "& .MuiFormHelperText-root": { mx: 0.5, color: "#64748b" },
+                    }}
+                  />
+                </Box>
+
+                {/* Password Confirmation Input */}
+                <Box>
+                  <Typography sx={{ fontSize: "0.85rem", fontWeight: 700, color: "#000000", mb: 0.6 }}>
+                    Your Current Password <Box component="span" sx={{ color: "#dc2626" }}>*</Box>
+                  </Typography>
+                  <TextField
+                    type={showStatusPassword ? "text" : "password"}
+                    size="small"
+                    fullWidth
+                    required
+                    placeholder="Enter your Super Admin password to authorize"
+                    autoComplete="current-password"
+                    value={statusChangeData.current_password}
+                    helperText="Confirm your identity to change this account's status."
+                    onChange={(event) => {
+                      setStatusChangeData((prev) => ({ ...prev, current_password: event.target.value }));
+                      setErrorMsg("");
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "Enter" &&
+                        !loading &&
+                        statusChangeData.reason.trim() &&
+                        statusChangeData.current_password
+                      ) {
+                        handleActionConfirm();
+                      }
+                    }}
+                    InputProps={{
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <LockOutlinedIcon sx={{ fontSize: 18, color: "#94a3b8" }} />
+                        </InputAdornment>
+                      ),
+                      endAdornment: (
+                        <InputAdornment position="end">
+                          <IconButton
+                            size="small"
+                            edge="end"
+                            onClick={() => setShowStatusPassword((prev) => !prev)}
+                            tabIndex={-1}
+                            sx={{ color: "#64748b" }}
+                          >
+                            {showStatusPassword ? (
+                              <VisibilityOffIcon fontSize="small" />
+                            ) : (
+                              <VisibilityIcon fontSize="small" />
+                            )}
+                          </IconButton>
+                        </InputAdornment>
+                      ),
+                    }}
+                    sx={{
+                      "& .MuiOutlinedInput-root": {
+                        borderRadius: 2,
+                        minHeight: 44,
+                        bgcolor: "#fff",
+                        "&.Mui-focused fieldset": { borderColor: "#9F423C" },
+                      },
+                      "& .MuiFormHelperText-root": { mx: 0.5, color: "#64748b" },
+                    }}
+                  />
+                </Box>
+              </Stack>
+            </DialogContent>
+
+            <DialogActions
               sx={{
-                borderColor: "#bbb",
-                color: "#666",
-                fontWeight: 600,
-                px: 4,
-                "&:hover": { borderColor: "#999", backgroundColor: "#f9f9f9" },
+                px: 3,
+                py: 2,
+                borderTop: "1px solid #f0f0f0",
+                justifyContent: "space-between",
               }}
             >
-              Cancel
-            </Button>
-          </Box>
-        </DialogContent>
+              <Button
+                onClick={() => {
+                  setOpenActionConfirm(false);
+                  setShowStatusPassword(false);
+                }}
+                variant="outlined"
+                disabled={loading}
+                sx={{
+                  textTransform: "none",
+                  borderRadius: 2,
+                  fontWeight: 600,
+                  color: "#64748b",
+                  borderColor: "#cbd5e1",
+                  px: 2.5,
+                  "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={handleActionConfirm}
+                variant="contained"
+                disabled={loading || !statusChangeData.reason.trim() || !statusChangeData.current_password}
+                sx={{
+                  textTransform: "none",
+                  borderRadius: 2,
+                  fontWeight: 600,
+                  boxShadow: "none",
+                  px: 3,
+                  bgcolor: selectedAccount?.is_active ? "#b91c1c" : "#15803d",
+                  "&:hover": {
+                    bgcolor: selectedAccount?.is_active ? "#991b1b" : "#166534",
+                  },
+                }}
+              >
+                {loading ? (
+                  <>
+                    <CircularProgress size={18} sx={{ mr: 1, color: "white" }} />
+                    {selectedAccount?.is_active ? "Deactivating..." : "Reactivating..."}
+                  </>
+                ) : selectedAccount?.is_active ? (
+                  "Deactivate Account"
+                ) : (
+                  "Reactivate Account"
+                )}
+              </Button>
+            </DialogActions>
+          </>
+        ) : (
+          <DialogContent sx={{ p: { xs: 3, sm: 4 }, textAlign: "center" }}>
+            {errorMsg && openActionConfirm && (
+              <Alert
+                severity="error"
+                sx={{ mb: 2.5, borderRadius: 2, textAlign: "left" }}
+                onClose={() => setErrorMsg("")}
+              >
+                {errorMsg}
+              </Alert>
+            )}
+
+            <Typography
+              variant="h6"
+              sx={{ fontWeight: 800, color: "#000000", mb: 1.5 }}
+            >
+              {getConfirmHeader()}
+            </Typography>
+
+            <Typography variant="body2" sx={{ color: "#475569", mb: 3 }}>
+              Are you sure you want to proceed with this action?
+            </Typography>
+
+            <Box sx={{ display: "flex", gap: 1.5, justifyContent: "center", flexWrap: "wrap" }}>
+              <Button
+                onClick={() => setOpenActionConfirm(false)}
+                variant="outlined"
+                disabled={loading}
+                sx={{
+                  textTransform: "none",
+                  borderRadius: 2,
+                  fontWeight: 600,
+                  color: "#64748b",
+                  borderColor: "#cbd5e1",
+                  px: 3.5,
+                  "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={handleActionConfirm}
+                variant="contained"
+                disabled={loading}
+                sx={{
+                  textTransform: "none",
+                  borderRadius: 2,
+                  fontWeight: 600,
+                  boxShadow: "none",
+                  bgcolor: "#9F423C",
+                  color: "white",
+                  px: 3.5,
+                  "&:hover": { bgcolor: "#803430" },
+                }}
+              >
+                {loading ? (
+                  <>
+                    <CircularProgress size={18} sx={{ mr: 1, color: "white" }} />
+                    Confirming...
+                  </>
+                ) : (
+                  "Confirm"
+                )}
+              </Button>
+            </Box>
+          </DialogContent>
+        )}
       </Dialog>
+
+      {/* Floating Notification Toast */}
+      <Snackbar
+        open={Boolean(successMsg)}
+        autoHideDuration={4000}
+        onClose={() => setSuccessMsg("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      >
+        <Alert severity="success" variant="filled" onClose={() => setSuccessMsg("")}>
+          {successMsg}
+        </Alert>
+      </Snackbar>
+      <Snackbar
+        open={Boolean(errorMsg && !openDialog && !openUpdateDialog && !openResetPassword && !openActionConfirm)}
+        autoHideDuration={4500}
+        onClose={() => setErrorMsg("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      >
+        <Alert severity="error" variant="filled" onClose={() => setErrorMsg("")}>
+          {errorMsg}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

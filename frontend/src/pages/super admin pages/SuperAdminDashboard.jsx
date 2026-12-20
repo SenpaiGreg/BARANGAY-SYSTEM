@@ -10,15 +10,19 @@ import {
   Stack,
   LinearProgress,
   Button,
+  IconButton,
+  Tooltip as MuiTooltip,
 } from "@mui/material";
 
-import { PieChart, Pie, Cell, Tooltip } from "recharts";
+import { PieChart, Pie, Cell } from "recharts";
 
 import PeopleAltOutlinedIcon from "@mui/icons-material/PeopleAltOutlined";
 import HomeOutlinedIcon from "@mui/icons-material/HomeOutlined";
+import Groups2OutlinedIcon from "@mui/icons-material/Groups2Outlined";
 import ShowChartOutlinedIcon from "@mui/icons-material/ShowChartOutlined";
 import NotificationsNoneOutlinedIcon from "@mui/icons-material/NotificationsNoneOutlined";
 import API from "../../api/axiosConfig";
+import { Link, useNavigate } from "react-router-dom";
 
 const formatTimeAgo = (dateString) => {
   if (!dateString) return "";
@@ -47,9 +51,12 @@ const formatTimeAgo = (dateString) => {
 };
 
 function SuperAdminDashboard() {
+  const navigate = useNavigate();
   const [stats, setStats] = useState({
     residents: 0,
     households: 0,
+    averageHouseholdMembers: 0,
+    documents: 0,
     pendingRequests: 0,
     age_distribution: {},
     top_documents: [],
@@ -60,6 +67,7 @@ function SuperAdminDashboard() {
       pwd: 0,
       solo_parent: 0,
       housewife: 0,
+      indigent: 0,
     },
     recent_activities: [],
   });
@@ -73,7 +81,26 @@ function SuperAdminDashboard() {
       ? `${fName} ${lName}`
       : fName || user.username || "Super Admin";
 
-  const cardSx = {
+  const formatDocumentLabel = (item) => {
+  if (!item) return "None";
+  if (item.label) return item.label;
+  const raw = typeof item === "string" ? item : item.document_type;
+  if (!raw) return "None";
+  const minor = new Set(["of", "for", "and", "to", "in", "the"]);
+  return String(raw)
+    .replace(/_/g, " ")
+    .trim()
+    .split(/\s+/)
+    .map((word, idx) =>
+      idx > 0 && minor.has(word.toLowerCase())
+        ? word.toLowerCase()
+        : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase(),
+    )
+    .join(" ");
+};
+
+const cardSx = {
+    boxSizing: "border-box",
     border: "1px solid #b76e66",
     borderRadius: "12px",
     boxShadow: "none",
@@ -91,6 +118,8 @@ function SuperAdminDashboard() {
           setStats({
             residents: response.data.stats?.residents || 0,
             households: response.data.stats?.households || 0,
+            averageHouseholdMembers: response.data.stats?.average_household_members ?? 0,
+            documents: response.data.stats?.documents || 0,
             pendingRequests: response.data.stats?.pending_requests || 0,
             age_distribution: response.data.stats?.age_distribution || {},
             top_documents: response.data.stats?.top_documents || [],
@@ -101,6 +130,7 @@ function SuperAdminDashboard() {
               pwd: 0,
               solo_parent: 0,
               housewife: 0,
+              indigent: 0,
             },
             recent_activities: response.data.stats?.recent_activities || [],
           });
@@ -141,7 +171,7 @@ function SuperAdminDashboard() {
         >
           Dashboard
         </Typography>
-        <Typography variant="body1" sx={{ color: "#666" }}>
+        <Typography variant="body1" sx={{ color: "#222", fontWeight: 700 }}>
           Welcome, {fullName}!
         </Typography>
       </Box>
@@ -154,7 +184,8 @@ function SuperAdminDashboard() {
           gridTemplateColumns: {
             xs: "1fr",
             sm: "repeat(2, 1fr)",
-            md: "repeat(4, 1fr)",
+            md: "repeat(2, minmax(0, 1fr))",
+              lg: "repeat(5, minmax(0, 1fr))",
           },
           gap: 3,
           mb: 4,
@@ -165,7 +196,7 @@ function SuperAdminDashboard() {
             <Box
               sx={{ display: "flex", justifyContent: "space-between", mb: 2 }}
             >
-              <Typography sx={{ color: "#555", fontWeight: 600 }}>
+              <Typography sx={{ color: "#222", fontWeight: 700 }}>
                 Total Residents
               </Typography>
               <PeopleAltOutlinedIcon sx={{ color: "#333", fontSize: 28 }} />
@@ -184,7 +215,7 @@ function SuperAdminDashboard() {
             <Box
               sx={{ display: "flex", justifyContent: "space-between", mb: 2 }}
             >
-              <Typography sx={{ color: "#555", fontWeight: 600 }}>
+              <Typography sx={{ color: "#222", fontWeight: 700 }}>
                 No. of Households
               </Typography>
               <HomeOutlinedIcon sx={{ color: "#333", fontSize: 28 }} />
@@ -199,56 +230,137 @@ function SuperAdminDashboard() {
         </Card>
 
         <Card sx={cardSx}>
+          <CardContent sx={{ p: 3, flexGrow: 1 }}>
+            <Box sx={{ display: "flex", justifyContent: "space-between", mb: 2 }}>
+              <Typography sx={{ color: "#222", fontWeight: 700 }}>
+                Avg. Members per Household
+              </Typography>
+              <Groups2OutlinedIcon sx={{ color: "#333", fontSize: 28, flexShrink: 0 }} />
+            </Box>
+            <Typography variant="h5" sx={{ fontWeight: 800, color: "#111", mt: 2 }}>
+              {Number(stats.averageHouseholdMembers || 0).toFixed(1)}
+            </Typography>
+          </CardContent>
+        </Card>
+
+        <Card sx={cardSx}>
           <CardContent sx={{ p: 3, flexGrow: 1, display: "flex", flexDirection: "column" }}>
             <Box
-              sx={{ display: "flex", justifyContent: "space-between", mb: 1 }}
+              sx={{ display: "flex", justifyContent: "space-between", mb: 1.5 }}
             >
-              <Typography sx={{ color: "#555", fontWeight: 600 }}>
-                Reports Summary
+              <Typography sx={{ color: "#222", fontWeight: 700 }}>
+                Documents Issued
               </Typography>
-              <ShowChartOutlinedIcon sx={{ color: "#333", fontSize: 28 }} />
+              <IconButton
+                aria-label="View reports"
+                onClick={() => navigate("/super-admin/reports")}
+                sx={{ p: 0.5 }}
+              >
+                <ShowChartOutlinedIcon sx={{ color: "#333", fontSize: 28 }} />
+              </IconButton>
             </Box>
-            
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mt: 1, flexGrow: 1 }}>
-              {/* Mini Donut Chart for Age */}
-              <Box sx={{ width: 50, height: 50, flexShrink: 0 }}>
-                <PieChart width={50} height={50}>
-                  <Pie
-                    data={[
-                      { name: "0-17", value: stats.age_distribution['0-17'] || 0 },
-                      { name: "18-30", value: stats.age_distribution['18-30'] || 0 },
-                      { name: "31-59", value: stats.age_distribution['31-59'] || 0 },
-                      { name: "60+", value: stats.age_distribution['60+'] || 0 },
-                    ]}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={16}
-                    outerRadius={24}
-                    stroke="none"
-                    dataKey="value"
-                  >
-                    <Cell fill="#9F423C" />
-                    <Cell fill="#5D7FA3" />
-                    <Cell fill="#6E8C6B" />
-                    <Cell fill="#C9A227" />
-                  </Pie>
-                  <Tooltip 
-                    contentStyle={{ fontSize: '0.7rem', padding: '2px 6px', minWidth: 'auto' }}
-                    itemStyle={{ padding: 0 }}
-                  />
-                </PieChart>
+
+            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2, mt: "auto" }}>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="h5" sx={{ fontWeight: 800, color: "#111" }}>
+                  {(stats.documents || 0).toLocaleString()}
+                </Typography>
+                <Typography sx={{ fontSize: "0.78rem", color: "#555", fontWeight: 600, mt: 0.5, lineHeight: 1.3 }}>
+                  {stats.top_documents?.length > 0
+                    ? `Top: ${formatDocumentLabel(stats.top_documents[0])} (${stats.top_documents[0].count})`
+                    : "Top: None"}
+                </Typography>
               </Box>
 
-              <Box>
-                <Typography sx={{ fontSize: "0.75rem", color: "#666", fontWeight: 600, textTransform: 'uppercase' }}>
-                  Top Request
-                </Typography>
-                <Typography sx={{ fontWeight: 800, color: "#111", fontSize: "0.95rem", lineHeight: 1.2 }}>
-                  {stats.top_documents?.length > 0 
-                    ? stats.top_documents[0].document_type.replace(/_/g, ' ') 
-                    : "None"}
-                </Typography>
-              </Box>
+              {/* Non-clickable hover-only mini donut with portal tooltip (never clipped) */}
+              <MuiTooltip
+                arrow
+                placement="top"
+                slotProps={{
+                  tooltip: {
+                    sx: {
+                      bgcolor: "#fff",
+                      color: "#111",
+                      border: "1px solid #d0d7de",
+                      boxShadow: "0 4px 16px rgba(0, 0, 0, 0.14)",
+                      px: 1.5,
+                      py: 1,
+                    },
+                  },
+                  arrow: {
+                    sx: { color: "#fff" },
+                  },
+                }}
+                title={
+                  stats.top_documents?.length > 0 ? (
+                    <Stack spacing={0.5}>
+                      {stats.top_documents.map((doc, idx) => (
+                        <Box key={doc.document_type || idx} sx={{ display: "flex", alignItems: "center", gap: 1, whiteSpace: "nowrap" }}>
+                          <Box
+                            sx={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: "50%",
+                              bgcolor: ["#9F423C", "#5D7FA3", "#6E8C6B", "#C9A227", "#8A6FB5"][idx % 5],
+                              flexShrink: 0,
+                            }}
+                          />
+                          <Typography sx={{ fontSize: "0.78rem", fontWeight: 600, color: "#222" }}>
+                            {formatDocumentLabel(doc)}: <strong>{doc.count}</strong>
+                          </Typography>
+                        </Box>
+                      ))}
+                    </Stack>
+                  ) : (
+                    <Typography sx={{ fontSize: "0.78rem", color: "#555" }}>No documents issued yet</Typography>
+                  )
+                }
+              >
+                <Box
+                  onMouseDown={(e) => e.preventDefault()}
+                  sx={{
+                    width: 50,
+                    height: 50,
+                    flexShrink: 0,
+                    cursor: "default",
+                    userSelect: "none",
+                    "& svg, & path, & .recharts-surface": { outline: "none !important", cursor: "default", pointerEvents: "none" },
+                  }}
+                >
+                  <PieChart width={50} height={50} style={{ cursor: "default" }}>
+                    <Pie
+                      data={
+                        stats.top_documents?.length > 0
+                          ? stats.top_documents.map((doc) => ({
+                              name: formatDocumentLabel(doc),
+                              value: doc.count || 0,
+                            }))
+                          : [{ name: "No Requests", value: 1 }]
+                      }
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={16}
+                      outerRadius={24}
+                      stroke="none"
+                      dataKey="value"
+                      isAnimationActive={false}
+                      style={{ cursor: "default", outline: "none" }}
+                    >
+                      {stats.top_documents?.length > 0 ? (
+                        stats.top_documents.map((doc, idx) => (
+                          <Cell
+                            key={doc.document_type || idx}
+                            fill={["#9F423C", "#5D7FA3", "#6E8C6B", "#C9A227", "#8A6FB5"][idx % 5]}
+                            style={{ cursor: "default", outline: "none" }}
+                          />
+                        ))
+                      ) : (
+                        <Cell fill="#e2e8f0" style={{ cursor: "default", outline: "none" }} />
+                      )}
+                    </Pie>
+                  </PieChart>
+                </Box>
+              </MuiTooltip>
             </Box>
           </CardContent>
         </Card>
@@ -258,19 +370,21 @@ function SuperAdminDashboard() {
             <Box
               sx={{ display: "flex", justifyContent: "space-between", mb: 2 }}
             >
-              <Typography sx={{ color: "#555", fontWeight: 600 }}>
+              <Typography sx={{ color: "#222", fontWeight: 700 }}>
                 Requests
               </Typography>
-              <Badge
-                badgeContent={stats.pendingRequests}
-                sx={{
-                  "& .MuiBadge-badge": { bgcolor: "#b76e66", color: "white" },
-                }}
-              >
-                <NotificationsNoneOutlinedIcon
-                  sx={{ color: "#333", fontSize: 28 }}
-                />
-              </Badge>
+              <IconButton aria-label="View pending requests" onClick={() => navigate("/super-admin/request")} sx={{ p: 0.5 }}>
+                <Badge
+                  badgeContent={stats.pendingRequests}
+                  sx={{
+                    "& .MuiBadge-badge": { bgcolor: "#b76e66", color: "white" },
+                  }}
+                >
+                  <NotificationsNoneOutlinedIcon
+                    sx={{ color: "#333", fontSize: 28 }}
+                  />
+                </Badge>
+              </IconButton>
             </Box>
             <Typography
               variant="h5"
@@ -287,58 +401,68 @@ function SuperAdminDashboard() {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: { xs: "1fr", md: "7fr 3fr" },
+          gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1.5fr) minmax(320px, 1fr)" },
           gap: { xs: 3, md: 4 },
+          mb: { xs: 3, md: 4 },
         }}
       >
         {/* Recent Activities */}
-        <Paper sx={{ ...cardSx, p: { xs: 3, md: 4 } }}>
-          <Typography
-            variant="h6"
-            sx={{ fontWeight: 800, color: "#111", mb: 3 }}
-          >
-            Recent Activities
-          </Typography>
+        <Paper sx={{ ...cardSx, minWidth: 0, p: { xs: 2, sm: 3, md: 4 } }}>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", mb: 3, gap: 2 }}>
+            <Typography variant="h6" sx={{ fontWeight: 800, color: "#111" }}>Recent Activities</Typography>
+            <Button component={Link} to="/super-admin/audit-trails" size="small" sx={{ textTransform: "none" }}>View all activities</Button>
+          </Box>
 
-          <Box>
-            {stats.recent_activities && stats.recent_activities.length > 0 ? (
-              stats.recent_activities.map((activity, index) => (
-                <Box key={activity.id || index}>
-                  <Box sx={{ py: 2 }}>
-                    <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", mb: 0.5 }}>
-                      <Typography sx={{ fontWeight: 700, color: "#111", fontSize: "0.95rem" }}>
-                        {activity.name}{" "}
-                        <span style={{ fontWeight: 500, color: "#666", fontSize: "0.85rem" }}>
-                          ({activity.role})
-                        </span>
-                      </Typography>
-                      {activity.created_at && (
-                        <Typography variant="caption" sx={{ color: "#64748b", fontWeight: 600, fontSize: "0.75rem", whiteSpace: "nowrap", ml: 1 }}>
-                          {formatTimeAgo(activity.created_at)}
+          <Box sx={{ position: "relative", flexGrow: 1, minWidth: 0, minHeight: { xs: 160, lg: 0 } }}>
+            <Box
+              sx={{
+                position: { xs: "static", lg: "absolute" },
+                inset: { lg: 0 },
+                maxHeight: { xs: 420, lg: "none" },
+                overflowY: "auto",
+                pr: { lg: 0.5 },
+                minWidth: 0,
+              }}
+            >
+              {stats.recent_activities && stats.recent_activities.length > 0 ? (
+                stats.recent_activities.map((activity, index) => (
+                  <Box key={activity.id || index}>
+                    <Box sx={{ py: 2 }}>
+                      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", mb: 0.5 }}>
+                        <Typography sx={{ fontWeight: 700, color: "#111", fontSize: "0.95rem", overflowWrap: "anywhere", minWidth: 0 }}>
+                          {activity.name}{" "}
+                          <span style={{ fontWeight: 500, color: "#666", fontSize: "0.85rem" }}>
+                            ({activity.role})
+                          </span>
                         </Typography>
-                      )}
+                        {activity.created_at && (
+                          <Typography variant="caption" title={new Date(activity.created_at).toLocaleString()} sx={{ color: "#64748b", fontWeight: 600, fontSize: "0.75rem", textAlign: "right", ml: 1 }}>
+                            {formatTimeAgo(activity.created_at)}
+                          </Typography>
+                        )}
+                      </Box>
+                      <Typography sx={{ color: "#555", fontSize: "0.88rem", overflowWrap: "anywhere" }}>
+                        {activity.action}
+                      </Typography>
                     </Box>
-                    <Typography sx={{ color: "#555", fontSize: "0.88rem" }}>
-                      {activity.action}
-                    </Typography>
+                    {index < stats.recent_activities.length - 1 && (
+                      <Divider sx={{ borderColor: "#eaeaea" }} />
+                    )}
                   </Box>
-                  {index < stats.recent_activities.length - 1 && (
-                    <Divider sx={{ borderColor: "#eaeaea" }} />
-                  )}
+                ))
+              ) : (
+                <Box sx={{ py: 4, textAlign: "center" }}>
+                  <Typography variant="body2" sx={{ color: "#888", fontStyle: "italic" }}>
+                    No recent activities recorded yet.
+                  </Typography>
                 </Box>
-              ))
-            ) : (
-              <Box sx={{ py: 4, textAlign: "center" }}>
-                <Typography variant="body2" sx={{ color: "#888", fontStyle: "italic" }}>
-                  No recent activities recorded yet.
-                </Typography>
-              </Box>
-            )}
+              )}
+            </Box>
           </Box>
         </Paper>
 
         {/* Demographics */}
-        <Paper sx={{ ...cardSx, p: { xs: 3, md: 4 } }}>
+        <Paper sx={{ ...cardSx, minWidth: 0, p: { xs: 2, sm: 3, md: 4 } }}>
           <Typography
             variant="h6"
             sx={{ fontWeight: 800, color: "#111", mb: 4 }}
@@ -348,16 +472,17 @@ function SuperAdminDashboard() {
 
           <Stack spacing={3}>
             {[
-              { label: "on School", value: stats.demographics.on_school },
-              { label: "out of School", value: stats.demographics.out_of_school },
-              { label: "Senior", value: stats.demographics.senior },
-              { label: "PWD", value: stats.demographics.pwd },
-              { label: "Solo Parent", value: stats.demographics.solo_parent },
-              { label: "Housewife", value: stats.demographics.housewife },
+              { label: "On School", value: stats.demographics.on_school || 0 },
+              { label: "Out of School", value: stats.demographics.out_of_school || 0 },
+              { label: "Senior", value: stats.demographics.senior || 0 },
+              { label: "PWD", value: stats.demographics.pwd || 0 },
+              { label: "Solo Parent", value: stats.demographics.solo_parent || 0 },
+              { label: "Housewife", value: stats.demographics.housewife || 0 },
+              { label: "Indigent", value: stats.demographics.indigent || 0 },
             ].map((item, index) => {
               const total = stats.residents > 0 ? stats.residents : 1;
               const percentage = Math.round((item.value / total) * 100) || 0;
-              
+
               return (
                 <Box key={index}>
                   <Box
@@ -368,7 +493,7 @@ function SuperAdminDashboard() {
                       alignItems: "center",
                     }}
                   >
-                    <Typography sx={{ color: "#555", fontWeight: 600 }}>
+                    <Typography sx={{ color: "#555", fontWeight: 600, overflowWrap: "anywhere", minWidth: 0 }}>
                       {item.label}
                     </Typography>
                     <Typography

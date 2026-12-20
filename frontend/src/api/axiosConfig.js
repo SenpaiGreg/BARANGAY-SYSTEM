@@ -2,7 +2,7 @@ import axios from "axios";
 
 // Create an axios instance with base URL pointing to the Django backend
 const API = axios.create({
-  baseURL: "http://localhost:8000/api/",
+  baseURL: "/api/",
   headers: {
     "Content-Type": "application/json",
   },
@@ -10,53 +10,45 @@ const API = axios.create({
   withCredentials: false, // Don't send cookies for cross-origin requests
 });
 
-// Add a request interceptor to include user data in requests if available
+// Attach signed short-lived Bearer token on every API request
 API.interceptors.request.use(
   (config) => {
-    const user = localStorage.getItem("user");
-    if (user) {
-      try {
-        config.headers["X-User-ID"] = JSON.parse(user).id;
-      } catch (e) {
-        console.warn("Could not parse user from localStorage:", e);
-      }
-    }
-    if (import.meta.env.DEV) {
-      console.log("Request config:", {
-        url: config.url,
-        baseURL: config.baseURL,
-        method: config.method,
-        headers: config.headers,
-      });
+    const token = localStorage.getItem("access_token");
+    if (token) {
+      config.headers["Authorization"] = `Bearer ${token}`;
     }
     return config;
   },
-  (error) => {
-    console.error("Request interceptor error:", error);
-    return Promise.reject(error);
-  },
+  (error) => Promise.reject(error),
 );
 
-// Add a response interceptor to handle errors
+// Automatically persist refreshed tokens and enforce 401 session termination
 API.interceptors.response.use(
   (response) => {
-    if (import.meta.env.DEV) {
-      console.log("Response success:", response.status, response.data);
+    if (response.data?.access_token) {
+      localStorage.setItem("access_token", response.data.access_token);
+    }
+    if (response.data?.idle_timeout_seconds) {
+      localStorage.setItem("idle_timeout_seconds", String(response.data.idle_timeout_seconds));
     }
     return response;
   },
   (error) => {
-    // Log the full error for debugging
-    console.error("Response interceptor error:", {
-      message: error.message,
-      code: error.code,
-      status: error.response?.status,
-      data: error.response?.data,
-      url: error.config?.url,
-      method: error.config?.method,
-    });
+    const expectedLoginRejection = error.config?.url?.includes("login/") &&
+      [400, 401, 429].includes(error.response?.status);
+    if (import.meta.env.DEV && !expectedLoginRejection) {
+      console.error("Response interceptor error:", {
+        status: error.response?.status,
+        url: error.config?.url,
+        method: error.config?.method,
+      });
+    }
 
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !error.config?.url?.includes("login/")) {
+      if (localStorage.getItem("access_token")) {
+        sessionStorage.setItem("session_notice", "Your session expired. Please log in again.");
+      }
+      localStorage.removeItem("access_token");
       localStorage.removeItem("user");
       window.location.href = "/login";
     }

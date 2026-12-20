@@ -57,9 +57,11 @@ button:focus-visible {
   outline: 4px auto -webkit-focus-ring-color;
 }
 
-/* Ensure Recharts tooltip appears instantly at cursor and renders crisp unblurred text */
 .recharts-tooltip-wrapper {
   transition: none !important;
+  transform-style: preserve-3d !important;
+  backface-visibility: hidden !important;
+  will-change: transform !important;
   pointer-events: none !important;
   z-index: 99999 !important;
 }
@@ -67,4 +69,37 @@ button:focus-visible {
 .recharts-surface,
 .recharts-wrapper {
   overflow: visible !important;
+}
+
+.recharts-wrapper,
+.recharts-wrapper *,
+.recharts-surface,
+.recharts-surface * {
+  outline: none !important;
+}
+
+.MuiTableContainer-root {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 #f8fafc;
+}
+
+.MuiTableContainer-root::-webkit-scrollbar {
+  height: 10px;
+}
+
+.MuiTableContainer-root::-webkit-scrollbar-track {
+  background: #f8fafc;
+}
+
+.MuiTableContainer-root::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 999px;
+  border: 2px solid #f8fafc;
+}
+
+.MuiTableContainer-root::-webkit-scrollbar-thumb:hover {
+  background-color: #94a3b8;
 }

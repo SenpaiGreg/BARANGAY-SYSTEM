@@ -23,6 +23,7 @@ import {
   Collapse,
   CircularProgress,
   Alert,
+  Snackbar,
   DialogTitle,
   DialogActions,
   FormGroup,
@@ -32,6 +33,7 @@ import {
   RadioGroup,
   Popover,
   LinearProgress,
+  Autocomplete,
   Stack,
   Chip,
 } from "@mui/material";
@@ -64,6 +66,7 @@ const RESIDENT_FIELD_OPTIONS = [
   { key: "is_senior", label: "Senior" },
   { key: "is_pwd", label: "PWD" },
   { key: "is_solo_parent", label: "Solo Parent" },
+  { key: "is_indigent", label: "Indigent" },
 ];
 
 // Reusable styles for Dialog
@@ -137,7 +140,7 @@ const formBtnSx = {
 
 const dialogHeaderSx = {
   fontWeight: "bold",
-  color: "#9F423C",
+  color: "#000000",
   textAlign: "center",
   mb: 4,
   letterSpacing: 1,
@@ -152,6 +155,29 @@ const fieldLabelSx = {
   mb: 0.8,
   ml: 0.5,
 };
+
+const emptySectorId = { has_id: false, issued_on: "", expires_on: "", lifetime: false };
+
+function suggestedSectorIdExpiry(issuedOn, sector) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(issuedOn || "")) return "";
+  const [year, month, day] = issuedOn.split("-").map(Number);
+  const years = sector === "PWD" ? 5 : sector === "Single Parent" ? 1 : 0;
+  if (!years) return "";
+  const finalDay = Math.min(day, new Date(Date.UTC(year + years, month, 0)).getUTCDate());
+  return [year + years, String(month).padStart(2, "0"), String(finalDay).padStart(2, "0")].join("-");
+}
+
+function renewalStatus(details) {
+  if (details.lifetime) return "Lifetime ID — no scheduled renewal";
+  if (!details.expires_on) return "Enter the expiry date printed on the ID";
+  const [year, month, day] = details.expires_on.split("-").map(Number);
+  const expiry = Date.UTC(year, month - 1, day);
+  const today = new Date();
+  const days = Math.ceil((expiry - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+  if (days < 0) return `Expired ${Math.abs(days)} day${days === -1 ? "" : "s"} ago`;
+  if (days === 0) return "Expires today";
+  return `${days} day${days === 1 ? "" : "s"} until renewal`;
+}
 
 function SuperAdminResident() {
   const [residents, setResidents] = useState([]);
@@ -172,6 +198,7 @@ function SuperAdminResident() {
   const [editingId, setEditingId] = useState(null);
   const [editingResident, setEditingResident] = useState(null);
   const [errors, setErrors] = useState({});
+  const [sectorId, setSectorId] = useState(emptySectorId);
   const [openDataDialog, setOpenDataDialog] = useState(false);
   const [dataAction, setDataAction] = useState("export");
   const [importPreview, setImportPreview] = useState(null);
@@ -232,8 +259,8 @@ function SuperAdminResident() {
     suffix: "",
     houseBlockLotNo: "",
     streetPurokSitioSubd: "",
-    barangay: "",
-    cityMunicipality: "",
+    barangay: "Sto. Niño",
+    cityMunicipality: "Quezon City",
     province: "",
     placeOfBirth: "",
     address: "",
@@ -249,8 +276,10 @@ function SuperAdminResident() {
     educationalAttainment: [],
     lifeStatus: "Alive",
     sector: "N/A",
+    isIndigent: false,
     householdRole: "",
     householdId: "",
+    relationshipToHead: "",
     tenureType: "owned",
     reasonOfUpdate: "",
   });
@@ -262,6 +291,8 @@ function SuperAdminResident() {
     lifeStatus: [],
     sector: [],
     employmentStatus: [],
+    householdRole: [],
+    indigent: [],
     sortOrder: "asc",
   });
 
@@ -330,6 +361,7 @@ function SuperAdminResident() {
       is_senior: { h1: "", h2: ["Senior"], val: (r, ctx) => [ctx.isSenior ? "✓" : ""] },
       is_pwd: { h1: "", h2: ["PWD"], val: (r, ctx) => [ctx.isPwd ? "✓" : ""] },
       is_solo_parent: { h1: "", h2: ["Solo Parent"], val: (r, ctx) => [ctx.isSoloParent ? "✓" : ""] },
+      is_indigent: { h1: "", h2: ["Indigent"], val: (r, ctx) => [ctx.isIndigent ? "✓" : ""] },
     };
 
     const h1List = [];
@@ -386,6 +418,7 @@ function SuperAdminResident() {
         resident.sector === "Senior Citizen" || (age !== "" && age >= 60);
       const isPwd = resident.sector === "PWD";
       const isSoloParent = resident.sector === "Single Parent";
+      const isIndigent = Boolean(resident.is_indigent);
 
       const ctx = {
         age,
@@ -399,6 +432,7 @@ function SuperAdminResident() {
         isSenior,
         isPwd,
         isSoloParent,
+        isIndigent,
       };
 
       const rowValues = [];
@@ -728,6 +762,7 @@ function SuperAdminResident() {
       else if (checkMark("Solo Parent") || checkMark("Single Parent"))
         p.sector = "Single Parent";
       else p.sector = "N/A";
+      p.is_indigent = Boolean(checkMark("Indigent"));
 
       if (checkMark("on School") || checkMark("in School"))
         p.employment_status = "Student";
@@ -814,8 +849,8 @@ function SuperAdminResident() {
               const payloadHh = {
                 house_block_lot_no: matchingHh.house_block_lot_no || prepared.house_block_lot_no,
                 street_purok_sitio_subd: matchingHh.street_purok_sitio_subd || prepared.street_purok_sitio_subd,
-                barangay: matchingHh.barangay || prepared.barangay || "Malaruhat",
-                city_municipality: matchingHh.city_municipality || prepared.city_municipality || "Tuy",
+                barangay: matchingHh.barangay || prepared.barangay || "Sto. Niño",
+                city_municipality: matchingHh.city_municipality || prepared.city_municipality || "Quezon City",
                 address: matchingHh.address || "",
                 tenure_type: matchingHh.tenure_type || "owned",
                 member_ids: nextMemberIds,
@@ -839,9 +874,8 @@ function SuperAdminResident() {
               const computedAddress = [
                 prepared.house_block_lot_no,
                 prepared.street_purok_sitio_subd,
-                prepared.barangay || "Malaruhat",
-                prepared.city_municipality || "Tuy",
-                "Batangas",
+                prepared.barangay || "Sto. Niño",
+                prepared.city_municipality || "Quezon City",
               ].filter(Boolean).join(", ");
 
               const hhRes = await API.post("/households/", {
@@ -849,8 +883,8 @@ function SuperAdminResident() {
                 member_ids: [newResidentId],
                 house_block_lot_no: prepared.house_block_lot_no || "",
                 street_purok_sitio_subd: prepared.street_purok_sitio_subd || "",
-                barangay: prepared.barangay || "Malaruhat",
-                city_municipality: prepared.city_municipality || "Tuy",
+                barangay: prepared.barangay || "Sto. Niño",
+                city_municipality: prepared.city_municipality || "Quezon City",
                 address: computedAddress,
                 tenure_type: "owned",
               });
@@ -889,6 +923,12 @@ function SuperAdminResident() {
 
   const handleOpenDialog = (resident = null) => {
     if (resident) {
+      setSectorId(emptySectorId);
+      if (["PWD", "Single Parent"].includes(resident.sector)) {
+        API.get(`/residents/${resident.id}/sector-id/`)
+          .then((response) => setSectorId(response.data.sector_id || emptySectorId))
+          .catch(() => setSectorId(emptySectorId));
+      }
       setEditingId(resident.id);
       setEditingResident(resident);
       setFormData({
@@ -896,31 +936,34 @@ function SuperAdminResident() {
         lastName: resident.last_name || "",
         middleName: resident.middle_name || "",
         suffix: resident.suffix || "",
-        houseBlockLotNo: "",
-        streetPurokSitioSubd: "",
-        barangay: "Sto. Niño",
-        cityMunicipality: "Quezon City",
-        province: "",
-        placeOfBirth: "",
-        address: "",
+        houseBlockLotNo: resident.house_block_lot_no || "",
+        streetPurokSitioSubd: resident.street_purok_sitio_subd || "",
+        barangay: resident.barangay || "Sto. Niño",
+        cityMunicipality: resident.city_municipality || "Quezon City",
+        province: resident.province || "",
+        placeOfBirth: resident.place_of_birth || "",
+        address: resident.address || "",
         gender: resident.gender || "",
         birthDate: resident.birth_date || "",
-        civilStatus: "",
-        empStatus: "",
-        contact: "",
-        emailAddress: "",
-        height: "",
-        weight: "",
-        religion: "",
-        educationalAttainment: [],
+        civilStatus: resident.civil_status || "",
+        empStatus: resident.employment_status || "",
+        contact: resident.contact_no || "",
+        emailAddress: resident.email_address || "",
+        height: resident.height || "",
+        weight: resident.weight || "",
+        religion: resident.religion || "",
+        educationalAttainment: resident.educational_attainment || [],
         lifeStatus: resident.life_status || "Alive",
-        sector: "N/A",
+        sector: resident.sector || "N/A",
+        isIndigent: Boolean(resident.is_indigent),
         householdRole: "",
         householdId: "",
+        relationshipToHead: "",
         tenureType: "owned",
         reasonOfUpdate: "",
       });
     } else {
+      setSectorId(emptySectorId);
       setEditingId(null);
       setEditingResident(null);
       setFormData({
@@ -947,8 +990,10 @@ function SuperAdminResident() {
         educationalAttainment: [],
         lifeStatus: "Alive",
         sector: "N/A",
+        isIndigent: false,
         householdRole: "",
         householdId: "",
+        relationshipToHead: "",
         tenureType: "owned",
         reasonOfUpdate: "",
       });
@@ -975,7 +1020,20 @@ function SuperAdminResident() {
         return;
       }
     }
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    if (name === "householdId" && value) {
+      const household = households.find((item) => String(item.id) === String(value));
+      setFormData((prev) => household ? ({
+        ...prev,
+        householdId: value,
+        houseBlockLotNo: household.house_block_lot_no || "",
+        streetPurokSitioSubd: household.street_purok_sitio_subd || "",
+        barangay: household.barangay || "",
+        cityMunicipality: household.city_municipality || "",
+        tenureType: household.tenure_type || "owned",
+      }) : ({ ...prev, [name]: value }));
+    } else {
+      setFormData((prev) => ({ ...prev, [name]: value }));
+    }
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: "" }));
     }
@@ -1027,18 +1085,19 @@ function SuperAdminResident() {
       newErrors.reasonOfUpdate = "Required";
     }
 
+    if (!formData.firstName.trim()) newErrors.firstName = "Required";
+    if (!formData.lastName.trim()) newErrors.lastName = "Required";
+    if (!formData.birthDate) newErrors.birthDate = "Required";
+    if (!formData.gender) newErrors.gender = "Required";
+    if (!formData.civilStatus) newErrors.civilStatus = "Required";
+    if (!formData.empStatus.trim()) newErrors.empStatus = "Required";
     if (!editingId) {
-      if (!formData.firstName.trim()) newErrors.firstName = "Required";
-      if (!formData.lastName.trim()) newErrors.lastName = "Required";
-      if (!formData.birthDate) newErrors.birthDate = "Required";
-      if (!formData.gender) newErrors.gender = "Required";
-      if (!formData.civilStatus) newErrors.civilStatus = "Required";
-      if (!formData.empStatus.trim()) newErrors.empStatus = "Required";
       if (!formData.householdRole) newErrors.householdRole = "Required";
       if (formData.householdRole === "member" && !formData.householdId) {
         newErrors.householdId = "Required";
       }
-      if (!formData.tenureType) newErrors.tenureType = "Required";
+      if (formData.householdRole === "member" && !formData.relationshipToHead.trim()) newErrors.relationshipToHead = "Required";
+      if (formData.householdRole === "head" && !formData.tenureType) newErrors.tenureType = "Required";
     }
 
     if (formData.birthDate) {
@@ -1047,7 +1106,17 @@ function SuperAdminResident() {
         newErrors.birthDate = "Year must be 4 digits";
       }
     }
-
+    if (!formData.educationalAttainment.length) newErrors.educationalAttainment = "Required";
+    if (["PWD", "Single Parent"].includes(formData.sector) && sectorId.has_id) {
+      if (!sectorId.issued_on) newErrors.idIssuedOn = "Issue date is required";
+      if (!sectorId.lifetime && !sectorId.expires_on) newErrors.idExpiresOn = "Expiry date is required";
+      if (sectorId.issued_on && sectorId.expires_on && sectorId.expires_on <= sectorId.issued_on) newErrors.idExpiresOn = "Expiry must follow issue date";
+    }
+    if (!formData.houseBlockLotNo.trim()) newErrors.houseBlockLotNo = "Required";
+    if (!formData.streetPurokSitioSubd.trim()) newErrors.streetPurokSitioSubd = "Required";
+    if (!formData.barangay.trim()) newErrors.barangay = "Required";
+    if (!formData.cityMunicipality.trim()) newErrors.cityMunicipality = "Required";
+    if (formData.birthDate && formData.birthDate > new Date().toISOString().slice(0, 10)) newErrors.birthDate = "Date cannot be in the future";
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -1092,6 +1161,8 @@ function SuperAdminResident() {
         educational_attainment: formData.educationalAttainment?.length ? formData.educationalAttainment : (editingId ? originalResident.educational_attainment : []),
         life_status: formData.lifeStatus,
         sector: formData.sector || (editingId ? originalResident.sector : "N/A"),
+        is_indigent: Boolean(formData.isIndigent),
+        ...(["PWD", "Single Parent"].includes(formData.sector) ? { sector_id: sectorId } : {}),
       };
 
       if (editingId) {
@@ -1099,13 +1170,14 @@ function SuperAdminResident() {
           ...payload,
           reason: formData.reasonOfUpdate,
         });
-        setSuccessMsg("✓ Resident updated successfully!");
+          setSuccessMsg("✓ Update request submitted for super admin approval.");
       } else {
         const createPayload = {
           ...payload,
           household_role: formData.householdRole,
           household_id: formData.householdId,
           tenure_type: formData.tenureType,
+          relationship_to_head: formData.relationshipToHead,
           reason: addReason,
         };
 
@@ -1115,61 +1187,7 @@ function SuperAdminResident() {
           setSuccessMsg("✓ Add request submitted for super admin approval.");
         } else {
           const newResidentId = residentResponse.data?.resident?.id;
-          if (newResidentId) {
-            const streetStr = (formData.streetPurokSitioSubd || "").trim().toLowerCase();
-            const houseStr = (formData.houseBlockLotNo || "").trim().toLowerCase();
-
-            let matchingHousehold = null;
-            if (formData.householdRole === "member" && formData.householdId) {
-              matchingHousehold = households.find((hh) => String(hh.id) === String(formData.householdId));
-            }
-
-            if (!matchingHousehold && houseStr && streetStr) {
-              matchingHousehold = households.find(
-                (hh) =>
-                  String(hh.house_block_lot_no || "").trim().toLowerCase() === houseStr &&
-                  String(hh.street_purok_sitio_subd || "").trim().toLowerCase() === streetStr
-              );
-            }
-
-            if (matchingHousehold && matchingHousehold.id) {
-              const existingMemberIds = (matchingHousehold.members || []).map((m) => m.id || m);
-              const nextMemberIds = Array.from(new Set([...existingMemberIds, newResidentId]));
-
-              const payloadHh = {
-                house_block_lot_no: matchingHousehold.house_block_lot_no || formData.houseBlockLotNo,
-                street_purok_sitio_subd: matchingHousehold.street_purok_sitio_subd || formData.streetPurokSitioSubd,
-                barangay: matchingHousehold.barangay || formData.barangay || "Malaruhat",
-                city_municipality: matchingHousehold.city_municipality || formData.cityMunicipality || "Tuy",
-                address: matchingHousehold.address || resolvedAddress,
-                tenure_type: matchingHousehold.tenure_type || formData.tenureType || "owned",
-                member_ids: nextMemberIds,
-                reason: addReason,
-              };
-
-              if (formData.householdRole === "head" || !matchingHousehold.household_head_resident) {
-                payloadHh.household_head_resident_id = newResidentId;
-                payloadHh.member_relationships = {
-                  ...(matchingHousehold.member_relationships || {}),
-                  [newResidentId]: "Head of the Family",
-                };
-              }
-
-              await API.put(`/households/${matchingHousehold.id}/`, payloadHh);
-            } else {
-              await API.post("/households/", {
-                household_head_resident_id: newResidentId,
-                member_ids: [newResidentId],
-                house_block_lot_no: formData.houseBlockLotNo,
-                street_purok_sitio_subd: formData.streetPurokSitioSubd,
-                barangay: formData.barangay || "Malaruhat",
-                city_municipality: formData.cityMunicipality || "Tuy",
-                address: resolvedAddress,
-                tenure_type: formData.tenureType || "owned",
-                reason: addReason,
-              });
-            }
-          }
+          if (!newResidentId) throw new Error("The resident was not created.");
           setSuccessMsg("✓ Resident added successfully!");
         }
       }
@@ -1208,7 +1226,8 @@ function SuperAdminResident() {
       setTimeout(() => setSuccessMsg(""), 3000);
     } catch (err) {
       console.error(err);
-      alert(err.response?.data?.message || "Failed to submit archive request.");
+      setErrorMsg(err.response?.data?.message || "Failed to submit archive request.");
+      setTimeout(() => setErrorMsg(""), 4000);
     } finally {
       setLoading(false);
       setOpenArchiveConfirm(false);
@@ -1235,24 +1254,22 @@ function SuperAdminResident() {
       !filters.gender.includes(resident.gender)
     )
       return false;
-    if (
-      filters.civilStatus &&
-      filters.civilStatus.length > 0 &&
-      !filters.civilStatus.includes(resident.civil_status)
-    )
-      return false;
+    if (filters.civilStatus && filters.civilStatus.length > 0) {
+      const normalizedCivil = resident.civil_status === "Widowed" ? "Widow/er" : resident.civil_status;
+      if (!filters.civilStatus.includes(normalizedCivil) && !filters.civilStatus.includes(resident.civil_status))
+        return false;
+    }
     if (
       filters.lifeStatus &&
       filters.lifeStatus.length > 0 &&
       !filters.lifeStatus.includes(resident.life_status)
     )
       return false;
-    if (
-      filters.sector &&
-      filters.sector.length > 0 &&
-      !filters.sector.includes(resident.sector)
-    )
-      return false;
+    if (filters.sector && filters.sector.length > 0) {
+      const normalizedSector = resident.sector === "Single Parent" ? "Solo Parent" : (resident.sector || "N/A");
+      if (!filters.sector.includes(normalizedSector) && !filters.sector.includes(resident.sector))
+        return false;
+    }
     if (
       filters.employmentStatus &&
       filters.employmentStatus.length > 0 &&
@@ -1260,13 +1277,32 @@ function SuperAdminResident() {
     )
       return false;
 
-    // Age Logic (multiple ranges possible)
+    if (filters.householdRole && filters.householdRole.length > 0) {
+      const isHead = households.some(
+        (h) => h.status !== "inactive" && h.household_head_resident && Number(h.household_head_resident.id) === Number(resident.id),
+      );
+      const roleLabel = isHead ? "Head of Family" : "Member";
+      if (!filters.householdRole.includes(roleLabel)) return false;
+    }
+
+    if (filters.indigent && filters.indigent.length > 0) {
+      const indigentLabel = resident.is_indigent ? "Indigent" : "Non-Indigent";
+      if (!filters.indigent.includes(indigentLabel)) return false;
+    }
+
+    // Age Logic (exact age using month and day)
     if (filters.age && filters.age.length > 0) {
       if (!resident.birth_date) return false;
       const parts = resident.birth_date.split("-");
       if (parts.length === 3) {
+        const today = new Date();
         const year = parseInt(parts[0], 10);
-        const age = new Date().getFullYear() - year;
+        const month = parseInt(parts[1], 10);
+        const day = parseInt(parts[2], 10);
+        let age = today.getFullYear() - year;
+        if (today.getMonth() + 1 < month || (today.getMonth() + 1 === month && today.getDate() < day)) {
+          age -= 1;
+        }
         const matches = filters.age.some((range) => {
           if (range === "0-17") return age >= 0 && age <= 17;
           if (range === "18-30") return age >= 18 && age <= 30;
@@ -1340,7 +1376,8 @@ function SuperAdminResident() {
     { label: "Place of Birth", value: formData.placeOfBirth },
     { label: "Civil Status", value: formData.civilStatus },
     { label: "Life Status", value: formData.lifeStatus },
-    { label: "Sector", value: formData.sector },
+    { label: "Sector", value: formData.sector === "Single Parent" ? "Solo Parent" : formData.sector },
+    { label: "Indigent", value: formData.isIndigent ? "Yes" : "No" },
     { label: "Employment Status", value: formData.empStatus },
     { label: "Contact No.", value: formData.contact },
     { label: "E-mail Address", value: formData.emailAddress },
@@ -1368,6 +1405,8 @@ function SuperAdminResident() {
     if (filters.lifeStatus?.length) count += filters.lifeStatus.length;
     if (filters.sector?.length) count += filters.sector.length;
     if (filters.employmentStatus?.length) count += filters.employmentStatus.length;
+    if (filters.householdRole?.length) count += filters.householdRole.length;
+    if (filters.indigent?.length) count += filters.indigent.length;
     return count;
   }, [filters]);
 
@@ -1507,37 +1546,55 @@ function SuperAdminResident() {
         open={Boolean(filterAnchor)}
         anchorEl={filterAnchor}
         onClose={() => setFilterAnchor(null)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-        transformOrigin={{ vertical: 'top', horizontal: 'center' }}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        marginThreshold={12}
         disableScrollLock
         transitionDuration={0}
         slotProps={{
           paper: {
             sx: {
               mt: 1,
-              borderRadius: 0,
-              boxShadow: "0 4px 20px rgba(0,0,0,0.1)",
-              border: "1px solid rgba(159,66,60,0.12)",
+              borderRadius: 1.5,
+              boxShadow: "0 4px 20px rgba(0,0,0,0.12)",
+              border: "1px solid rgba(159,66,60,0.16)",
               bgcolor: "#fbf7f6",
+              maxWidth: "calc(100vw - 24px)",
+              maxHeight: "min(78vh, 680px)",
+              overflowY: "auto",
+              overflowX: "hidden",
             }
           }
         }}
       >
         <Box
           sx={{
-            p: 1.5,
-            width: { xs: 300, sm: 380 },
-            maxWidth: "100%",
+            p: { xs: 1.5, sm: 2 },
+            width: "min(720px, calc(100vw - 24px))",
+            boxSizing: "border-box",
             position: "relative",
           }}
         >
-          <Grid container spacing={1} justifyContent="flex-start">
+          {/* Row 1: Gender, Civil Status, Age, Life Status, Sector */}
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: {
+                xs: "repeat(2, minmax(0, 1fr))",
+                sm: "repeat(3, minmax(0, 1fr))",
+                md: "repeat(5, minmax(0, 1fr))",
+              },
+              gap: 1.25,
+              alignItems: "stretch",
+              mb: 1.25,
+            }}
+          >
             {[
               { label: "Gender", name: "gender", options: ["Female", "Male"] },
               {
                 label: "Civil Status",
                 name: "civilStatus",
-                options: ["Single", "Married", "Widowed"],
+                options: ["Single", "Married", "Widow/er", "Separated"],
               },
               {
                 label: "Age",
@@ -1552,130 +1609,272 @@ function SuperAdminResident() {
               {
                 label: "Sector",
                 name: "sector",
-                options: ["Senior Citizen", "PWD", "Single Parent", "Housewife"],
-              },
-              {
-                label: "Employment Status",
-                name: "employmentStatus",
-                options: ["Student", "Employed", "Unemployed", "Out of School"],
+                options: ["Senior Citizen", "PWD", "Solo Parent", "N/A"],
               },
             ].map((f) => (
-              <Grid item xs={4} key={f.name}>
-                <Box sx={{ mb: 1.5 }}>
-                  <Typography
-                    variant="body2"
-                    sx={{ fontWeight: 700, color: "#333", mb: 0.2, fontSize: "0.65rem", textTransform: "uppercase" }}
-                  >
-                    {f.label}
-                  </Typography>
-                  <FormGroup>
+              <Box
+                key={f.name}
+                sx={{
+                  p: 1.25,
+                  bgcolor: "#fff",
+                  border: "1px solid #eedcdc",
+                  borderRadius: 1.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  height: "100%",
+                  boxSizing: "border-box",
+                }}
+              >
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: 700, color: "#111", mb: 0.4, fontSize: "0.68rem", textTransform: "uppercase" }}
+                >
+                  {f.label}
+                </Typography>
+                <FormGroup>
+                  <FormControlLabel
+                    sx={{
+                      m: 0,
+                      mb: 0.3,
+                      "& .MuiFormControlLabel-label": {
+                        fontWeight: 700,
+                        color: "#4a4a4a",
+                        fontSize: "0.7rem",
+                      },
+                    }}
+                    control={
+                      <Checkbox
+                        size="small"
+                        sx={{
+                          color: "#9F423C",
+                          padding: "2px 4px 2px 0",
+                          "& .MuiSvgIcon-root": { fontSize: "1rem" },
+                          "&.Mui-checked": { color: "#9F423C" },
+                        }}
+                        checked={
+                          Array.isArray(filters[f.name]) &&
+                          f.options.every((opt) => filters[f.name].includes(opt))
+                        }
+                        onChange={(e) => toggleSelectAllFilter(f.name, e.target.checked, f.options)}
+                      />
+                    }
+                    label="Select All"
+                  />
+                  {f.options.map((opt) => (
                     <FormControlLabel
+                      key={opt}
                       sx={{
+                        m: 0,
                         "& .MuiFormControlLabel-label": {
-                          fontWeight: 700,
-                          color: "#4a4a4a",
+                          fontWeight: 500,
+                          color: "#222",
                           fontSize: "0.7rem",
                         },
-                        mb: 0.5,
                       }}
                       control={
                         <Checkbox
                           size="small"
                           sx={{
                             color: "#9F423C",
-                            padding: "2px 6px",
-                            "& .MuiSvgIcon-root": { fontSize: "1.1rem" },
+                            padding: "2px 4px 2px 0",
+                            "& .MuiSvgIcon-root": { fontSize: "0.98rem" },
                             "&.Mui-checked": { color: "#9F423C" },
                           }}
-                          checked={
-                            Array.isArray(filters[f.name]) &&
-                            f.options.every((opt) =>
-                              filters[f.name].includes(opt),
-                            )
-                          }
-                          onChange={(e) =>
-                            toggleSelectAllFilter(
-                              f.name,
-                              e.target.checked,
-                              f.options,
-                            )
-                          }
+                          checked={Array.isArray(filters[f.name]) && filters[f.name].includes(opt)}
+                          onChange={() => handleFilterToggle(f.name, opt)}
                         />
                       }
-                      label="Select All"
+                      label={opt}
                     />
-                    {f.options.map((opt) => (
-                      <FormControlLabel
-                        key={opt}
-                        sx={{
-                          "& .MuiFormControlLabel-label": {
-                            fontWeight: 500,
-                            color: "#333",
-                            fontSize: "0.7rem",
-                            textTransform: "capitalize",
-                          },
-                        }}
-                        control={
-                          <Checkbox
-                            size="small"
-                            sx={{
-                              color: "#9F423C",
-                              padding: "2px 6px",
-                              "& .MuiSvgIcon-root": { fontSize: "1.1rem" },
-                              "&.Mui-checked": { color: "#9F423C" },
-                            }}
-                            checked={
-                              Array.isArray(filters[f.name]) &&
-                              filters[f.name].includes(opt)
-                            }
-                            onChange={() => handleFilterToggle(f.name, opt)}
-                          />
-                        }
-                        label={opt}
-                      />
-                    ))}
-                  </FormGroup>
-                </Box>
-              </Grid>
-            ))}
-            <Grid item xs={12}>
-              <Box sx={{ mb: 1, mt: 1 }}>
-                <Typography variant="body2" sx={{ fontWeight: 700, color: "#333", mb: 0.5, fontSize: "0.65rem", textTransform: "uppercase" }}>
-                  Sort Order
-                </Typography>
-                <RadioGroup
-                  value={filters.sortOrder || "asc"}
-                  onChange={(e) => setFilters((prev) => ({ ...prev, sortOrder: e.target.value }))}
-                >
-                  <FormControlLabel
-                    value="asc"
-                    sx={{
-                      "& .MuiFormControlLabel-label": {
-                        fontWeight: 500,
-                        color: "#333",
-                        fontSize: "0.7rem",
-                      },
-                    }}
-                    control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1.1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 6px" }} />}
-                    label="Ascending"
-                  />
-                  <FormControlLabel
-                    value="desc"
-                    sx={{
-                      "& .MuiFormControlLabel-label": {
-                        fontWeight: 500,
-                        color: "#333",
-                        fontSize: "0.7rem",
-                      },
-                    }}
-                    control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1.1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 6px" }} />}
-                    label="Descending"
-                  />
-                </RadioGroup>
+                  ))}
+                </FormGroup>
               </Box>
-            </Grid>
-          </Grid>
-          <Box sx={{ width: '100%', display: 'flex', justifyContent: 'center', mt: 3, pb: 1 }}>
+            ))}
+          </Box>
+
+          {/* Row 2: Employment Status -> Household Role -> Indigent -> Sort Order (equal height) */}
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: {
+                xs: "1fr",
+                sm: "repeat(2, minmax(0, 1fr))",
+                md: "2fr 1fr 1fr 1fr",
+              },
+              gap: 1.25,
+              alignItems: "stretch",
+            }}
+          >
+            {[
+              {
+                label: "Employment Status",
+                name: "employmentStatus",
+                twoCol: true,
+                options: [
+                  "Student",
+                  "Out of School",
+                  "Employed",
+                  "Unemployed",
+                  "Housewife",
+                  "Retired",
+                  "Unable to work",
+                  "Not applicable (young child)",
+                ],
+              },
+              {
+                label: "Household Role",
+                name: "householdRole",
+                options: ["Head of Family", "Member"],
+              },
+              {
+                label: "Indigent",
+                name: "indigent",
+                options: ["Indigent", "Non-Indigent"],
+              },
+            ].map((f) => (
+              <Box
+                key={f.name}
+                sx={{
+                  gridColumn: f.twoCol ? { xs: "1 / -1", sm: "1 / -1", md: "auto" } : undefined,
+                  p: 1.25,
+                  bgcolor: "#fff",
+                  border: "1px solid #eedcdc",
+                  borderRadius: 1.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  height: "100%",
+                  boxSizing: "border-box",
+                }}
+              >
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: 700, color: "#111", mb: 0.4, fontSize: "0.68rem", textTransform: "uppercase" }}
+                >
+                  {f.label}
+                </Typography>
+                <FormControlLabel
+                  sx={{
+                    m: 0,
+                    mb: 0.3,
+                    "& .MuiFormControlLabel-label": {
+                      fontWeight: 700,
+                      color: "#4a4a4a",
+                      fontSize: "0.7rem",
+                    },
+                  }}
+                  control={
+                    <Checkbox
+                      size="small"
+                      sx={{
+                        color: "#9F423C",
+                        padding: "2px 4px 2px 0",
+                        "& .MuiSvgIcon-root": { fontSize: "1rem" },
+                        "&.Mui-checked": { color: "#9F423C" },
+                      }}
+                      checked={
+                        Array.isArray(filters[f.name]) &&
+                        f.options.every((opt) => filters[f.name].includes(opt))
+                      }
+                      onChange={(e) => toggleSelectAllFilter(f.name, e.target.checked, f.options)}
+                    />
+                  }
+                  label="Select All"
+                />
+                <Box
+                  sx={{
+                    display: f.twoCol ? "grid" : "flex",
+                    gridTemplateColumns: f.twoCol ? "repeat(2, minmax(0, 1fr))" : undefined,
+                    flexDirection: f.twoCol ? undefined : "column",
+                    columnGap: f.twoCol ? 1 : 0,
+                  }}
+                >
+                  {f.options.map((opt) => (
+                    <FormControlLabel
+                      key={opt}
+                      sx={{
+                        m: 0,
+                        alignItems: "flex-start",
+                        "& .MuiFormControlLabel-label": {
+                          fontWeight: 500,
+                          color: "#222",
+                          fontSize: "0.7rem",
+                          lineHeight: 1.35,
+                          pt: "2px",
+                        },
+                      }}
+                      control={
+                        <Checkbox
+                          size="small"
+                          sx={{
+                            color: "#9F423C",
+                            padding: "2px 4px 2px 0",
+                            "& .MuiSvgIcon-root": { fontSize: "0.98rem" },
+                            "&.Mui-checked": { color: "#9F423C" },
+                          }}
+                          checked={Array.isArray(filters[f.name]) && filters[f.name].includes(opt)}
+                          onChange={() => handleFilterToggle(f.name, opt)}
+                        />
+                      }
+                      label={opt}
+                    />
+                  ))}
+                </Box>
+              </Box>
+            ))}
+
+            <Box
+              sx={{
+                p: 1.25,
+                bgcolor: "#fff",
+                border: "1px solid #eedcdc",
+                borderRadius: 1.5,
+                display: "flex",
+                flexDirection: "column",
+                height: "100%",
+                boxSizing: "border-box",
+              }}
+            >
+              <Typography
+                variant="body2"
+                sx={{ fontWeight: 700, color: "#111", mb: 0.4, fontSize: "0.68rem", textTransform: "uppercase" }}
+              >
+                Sort Order
+              </Typography>
+              <RadioGroup
+                value={filters.sortOrder || "asc"}
+                onChange={(e) => setFilters((prev) => ({ ...prev, sortOrder: e.target.value }))}
+              >
+                <FormControlLabel
+                  value="asc"
+                  sx={{
+                    m: 0,
+                    "& .MuiFormControlLabel-label": {
+                      fontWeight: 500,
+                      color: "#222",
+                      fontSize: "0.7rem",
+                    },
+                  }}
+                  control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 4px 2px 0" }} />}
+                  label="Ascending"
+                />
+                <FormControlLabel
+                  value="desc"
+                  sx={{
+                    m: 0,
+                    "& .MuiFormControlLabel-label": {
+                      fontWeight: 500,
+                      color: "#222",
+                      fontSize: "0.7rem",
+                    },
+                  }}
+                  control={<Radio size="small" sx={{ color: "#9F423C", "& .MuiSvgIcon-root": { fontSize: "1rem" }, "&.Mui-checked": { color: "#9F423C" }, padding: "2px 4px 2px 0" }} />}
+                  label="Descending"
+                />
+              </RadioGroup>
+            </Box>
+          </Box>
+
+          <Box sx={{ width: '100%', display: 'flex', justifyContent: 'center', gap: 1.5, mt: 2, pb: 0.5 }}>
             <Button
               onClick={() =>
                 setFilters({
@@ -1685,6 +1884,8 @@ function SuperAdminResident() {
                   lifeStatus: [],
                   sector: [],
                   employmentStatus: [],
+                  householdRole: [],
+                  indigent: [],
                   sortOrder: "asc",
                 })
               }
@@ -1694,19 +1895,33 @@ function SuperAdminResident() {
                 border: "1px solid #9F423C",
                 color: "#9F423C",
                 fontWeight: 700,
-                px: 4,
+                px: 3.5,
                 "&:hover": { bgcolor: "#fbeeee", borderColor: "#803430" },
               }}
             >
               Clear Filters
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => setFilterAnchor(null)}
+              sx={{
+                textTransform: "none",
+                borderRadius: "8px",
+                bgcolor: "#9F423C",
+                color: "#fff",
+                fontWeight: 700,
+                px: 3.5,
+                "&:hover": { bgcolor: "#803430" },
+              }}
+            >
+              Close
             </Button>
           </Box>
         </Box>
       </Popover>
 
       {/* Table */}
-      <TableContainer
-        component={Paper}
+      <Paper
         elevation={0}
         sx={{
           mt: 2,
@@ -1717,7 +1932,8 @@ function SuperAdminResident() {
           boxShadow: "0 1px 3px rgba(0,0,0,0.02)",
         }}
       >
-        <Table sx={{ minWidth: 600 }}>
+        <TableContainer sx={{ width: "100%", overflowX: "auto" }}>
+        <Table sx={{ minWidth: 650 }}>
           <TableHead>
             <TableRow sx={{ backgroundColor: "#f8fafc" }}>
               {[
@@ -1813,6 +2029,7 @@ function SuperAdminResident() {
                       <IconButton
                         size="small"
                         sx={{ color: "#4a4a4a", mr: 0.5 }}
+                        title="Edit Resident"
                         onClick={() => handleOpenDialog(row)}
                       >
                         <EditIcon fontSize="small" />
@@ -1820,6 +2037,7 @@ function SuperAdminResident() {
                       <IconButton
                         size="small"
                         sx={{ color: "#4a4a4a" }}
+                        title="Archive Resident"
                         onClick={() => handleArchiveClick(row.id)}
                       >
                         <ArchiveIcon fontSize="small" />
@@ -1830,6 +2048,7 @@ function SuperAdminResident() {
             )}
           </TableBody>
         </Table>
+        </TableContainer>
         {filteredResidents.length > 0 && (
           <TablePagination
             rowsPerPageOptions={[5, 10, 25, 50]}
@@ -1841,7 +2060,7 @@ function SuperAdminResident() {
             onRowsPerPageChange={handleChangeRowsPerPage}
           />
         )}
-      </TableContainer>
+      </Paper>
 
       {/* ===== Add/Edit Resident Dialog ===== */}
       <Dialog
@@ -1874,8 +2093,16 @@ function SuperAdminResident() {
           <Typography variant="h5" sx={{ ...dialogHeaderSx, color: "#000" }}>
             {editingId ? "EDIT RESIDENT" : "ADD RESIDENT"}
           </Typography>
+          {Object.keys(errors).length > 0 && (
+            <Typography role="alert" color="error" sx={{ mb: 2, textAlign: "center" }}>
+              Complete the required fields before continuing.
+            </Typography>
+          )}
 
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 2.5 }}>
+            <Typography sx={{ fontWeight: 700, color: "#000", mt: 0.5, textAlign: "center", gridColumn: "1 / -1", fontSize: "1rem", letterSpacing: 0.4, borderBottom: "1px solid #EDD9D9", pb: 0.75 }}>
+              Personal Information
+            </Typography>
             <Box>
               <Typography
                 variant="body2"
@@ -1888,6 +2115,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="firstName"
+                placeholder="e.g., Juan"
                 value={formData.firstName}
                 onChange={handleInputChange}
                 fullWidth
@@ -1910,6 +2138,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="lastName"
+                placeholder="e.g., Dela Cruz"
                 value={formData.lastName}
                 onChange={handleInputChange}
                 fullWidth
@@ -1926,6 +2155,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="middleName"
+                placeholder="e.g., Santos (optional)"
                 value={formData.middleName}
                 onChange={handleInputChange}
                 fullWidth
@@ -1940,6 +2170,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="suffix"
+                placeholder="e.g., Jr. (optional)"
                 value={formData.suffix}
                 onChange={handleInputChange}
                 fullWidth
@@ -1992,7 +2223,7 @@ function SuperAdminResident() {
                 sx={selectSx(!!errors.gender)}
                 error={!!errors.gender}
               >
-                <MenuItem value="" disabled></MenuItem>
+                <MenuItem value="" disabled>Choose Gender</MenuItem>
                 <MenuItem value="Male">Male</MenuItem>
                 <MenuItem value="Female">Female</MenuItem>
               </Select>
@@ -2013,6 +2244,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="placeOfBirth"
+                placeholder="e.g., Quezon City"
                 value={formData.placeOfBirth}
                 onChange={handleInputChange}
                 fullWidth
@@ -2040,7 +2272,7 @@ function SuperAdminResident() {
                 sx={selectSx(!!errors.civilStatus)}
                 error={!!errors.civilStatus}
               >
-                <MenuItem value="" disabled></MenuItem>
+                <MenuItem value="" disabled>Choose Civil Status</MenuItem>
                 <MenuItem value="Single">Single</MenuItem>
                 <MenuItem value="Married">Married</MenuItem>
                 <MenuItem value="Widow/er">Widow/er</MenuItem>
@@ -2089,18 +2321,69 @@ function SuperAdminResident() {
               >
                 <MenuItem value=""></MenuItem>
                 <MenuItem value="N/A">N/A</MenuItem>
-                <MenuItem value="Senior">Senior</MenuItem>
-                <MenuItem value="Single Parent">Single Parent</MenuItem>
+                <MenuItem value="Senior Citizen">Senior Citizen</MenuItem>
+                <MenuItem value="Single Parent">Solo Parent</MenuItem>
                 <MenuItem value="PWD">PWD</MenuItem>
-                <MenuItem value="Housewife">Housewife</MenuItem>
+                {formData.sector === "Housewife" && (
+                  <MenuItem value="Housewife">Housewife (Legacy)</MenuItem>
+                )}
               </Select>
             </Box>
 
-            <Box>
+            {["PWD", "Single Parent"].includes(formData.sector) && (
+              <Box sx={{ gridColumn: "1 / -1" }}>
+                <FormControlLabel
+                  control={<Checkbox checked={sectorId.has_id} onChange={(event) => setSectorId(event.target.checked ? { ...emptySectorId, has_id: true } : emptySectorId)} />}
+                  label={`Has issued ${formData.sector === "PWD" ? "PWD" : "Solo Parent"} ID`}
+                />
+                {sectorId.has_id && (
+                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 2, mt: 1 }}>
+                    <TextField type="date" label="Date Issued" value={sectorId.issued_on}
+                      onChange={(event) => setSectorId((prev) => ({
+                        ...prev, issued_on: event.target.value,
+                        expires_on: prev.lifetime ? "" :
+                          (!prev.expires_on || prev.expires_on === suggestedSectorIdExpiry(prev.issued_on, formData.sector))
+                            ? suggestedSectorIdExpiry(event.target.value, formData.sector) : prev.expires_on,
+                      }))}
+                      slotProps={{ inputLabel: { shrink: true } }} error={!!errors.idIssuedOn} helperText={errors.idIssuedOn || ""} />
+                    {formData.sector === "PWD" && (
+                      <TextField select label="PWD ID Validity" value={sectorId.lifetime ? "lifetime" : "five_years"}
+                        onChange={(event) => setSectorId((prev) => ({ ...prev, lifetime: event.target.value === "lifetime",
+                          expires_on: event.target.value === "lifetime" ? "" : suggestedSectorIdExpiry(prev.issued_on, formData.sector) }))}
+                        helperText="Select the validity shown on the ID.">
+                        <MenuItem value="five_years">5-Year Renewable</MenuItem>
+                        <MenuItem value="lifetime">Lifetime</MenuItem>
+                      </TextField>
+                    )}
+                    {!sectorId.lifetime && (
+                      <TextField type="date" label="Expiry / Renewal Date" value={sectorId.expires_on}
+                        onChange={(event) => setSectorId((prev) => ({ ...prev, expires_on: event.target.value }))}
+                        slotProps={{ inputLabel: { shrink: true } }} error={!!errors.idExpiresOn} helperText={errors.idExpiresOn || "Suggested date. Confirm it against the ID and edit if needed."} />
+                    )}
+                    <Typography sx={{ gridColumn: "1 / -1", fontWeight: 600, color: "#9F423C" }}>
+                      {renewalStatus(sectorId)}
+                    </Typography>
+                  </Box>
+                )}
+              </Box>
+            )}
+
+            <Box sx={{ display: "flex", flexDirection: "column" }}>
+              <Typography variant="body2" sx={{ ...fieldLabelSx, minHeight: 22 }}>Indigent Status</Typography>
+              <Select value={formData.isIndigent ? "Yes" : "No"}
+                onChange={(event) => setFormData((prev) => ({ ...prev, isIndigent: event.target.value === "Yes" }))}
+                fullWidth sx={selectSx(false)}>
+                <MenuItem value="No">No</MenuItem>
+                <MenuItem value="Yes">Yes</MenuItem>
+              </Select>
+            </Box>
+
+            <Box sx={{ display: "flex", flexDirection: "column" }}>
               <Typography
                 variant="body2"
                 sx={{
                   ...fieldLabelSx,
+                  minHeight: 22,
                   color: errors.empStatus ? "#d32f2f" : "#222",
                 }}
               >
@@ -2108,6 +2391,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="empStatus"
+                slotProps={{ select: { displayEmpty: true } }}
                 value={formData.empStatus}
                 onChange={handleInputChange}
                 fullWidth
@@ -2116,11 +2400,16 @@ function SuperAdminResident() {
                 error={!!errors.empStatus}
                 helperText={errors.empStatus ? "This is required" : ""}
               >
-                <MenuItem value="" disabled></MenuItem>
+                <MenuItem value="" disabled>Choose Employment Status (e.g., Student)</MenuItem>
                 <MenuItem value="Student">Student</MenuItem>
+                <MenuItem value="Out of School">Out of School</MenuItem>
                 <MenuItem value="Employed">Employed</MenuItem>
                 <MenuItem value="Unemployed">Unemployed</MenuItem>
-                <MenuItem value="Out of School">Out of School</MenuItem>
+
+                <MenuItem value="Housewife">Housewife</MenuItem>
+                <MenuItem value="Retired">Retired</MenuItem>
+                <MenuItem value="Unable to work">Unable to work</MenuItem>
+                <MenuItem value="Not applicable (young child)">Not applicable (young child)</MenuItem>
               </TextField>
             </Box>
 
@@ -2130,6 +2419,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="contact"
+                placeholder="e.g., 09171234567 (optional)"
                 value={formData.contact}
                 onChange={handleInputChange}
                 fullWidth
@@ -2144,6 +2434,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="emailAddress"
+                placeholder="e.g., juan@example.com (optional)"
                 value={formData.emailAddress}
                 onChange={handleInputChange}
                 fullWidth
@@ -2159,6 +2450,7 @@ function SuperAdminResident() {
                 </Typography>
                 <TextField
                   name="height"
+                placeholder="e.g., 170 cm (optional)"
                   value={formData.height}
                   onChange={handleInputChange}
                   fullWidth
@@ -2173,6 +2465,7 @@ function SuperAdminResident() {
                 </Typography>
                 <TextField
                   name="weight"
+                placeholder="e.g., 65 kg (optional)"
                   value={formData.weight}
                   onChange={handleInputChange}
                   fullWidth
@@ -2188,6 +2481,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="religion"
+                placeholder="e.g., Roman Catholic (optional)"
                 value={formData.religion}
                 onChange={handleInputChange}
                 fullWidth
@@ -2202,31 +2496,35 @@ function SuperAdminResident() {
               <Typography variant="body2" sx={fieldLabelSx}>
                 Educational Attainment
               </Typography>
-              <FormGroup>
+              <TextField
+                select
+                fullWidth
+                slotProps={{ select: { displayEmpty: true } }}
+                value={formData.educationalAttainment[0] || ""}
+                onChange={(e) => setFormData((prev) => ({ ...prev, educationalAttainment: [e.target.value] }))}
+                error={!!errors.educationalAttainment}
+                helperText={errors.educationalAttainment || ""}
+                sx={selectSx(!!errors.educationalAttainment)}
+              >
+                <MenuItem value="" disabled>Highest completed level (choose one)</MenuItem>
+                {formData.educationalAttainment[0] &&
+                  ["Elementary", "High School", "Vocational Course", "College/Course", "Postgraduate Studies"].includes(formData.educationalAttainment[0]) && (
+                    <MenuItem value={formData.educationalAttainment[0]}>{formData.educationalAttainment[0]} (Existing)</MenuItem>
+                  )}
                 {[
-                  "Elementary",
-                  "High School",
-                  "Vocational Course",
-                  "College/Course",
-                ].map((option) => (
-                  <FormControlLabel
-                    key={option}
-                    control={
-                      <Checkbox
-                        checked={formData.educationalAttainment.includes(
-                          option,
-                        )}
-                        onChange={() => handleEducationChange(option)}
-                      />
-                    }
-                    label={option}
-                  />
-                ))}
-              </FormGroup>
+                  "No Formal Schooling", "Elementary Level", "Elementary Graduate",
+                  "Junior High School Level", "Junior High School Graduate",
+                  "Senior High School Level", "Senior High School Graduate",
+                  "Vocational/Technical", "College Level", "College Graduate",
+                  "Master’s Degree Level", "Master’s Degree Graduate",
+                  "Doctorate Degree Level", "Doctorate Degree Graduate",
+                  "Not Applicable (Young Child)",
+                ].map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+              </TextField>
             </Box>
 
             {/* Centered Household Details header + role/type moved here */}
-            <Typography sx={{ fontWeight: 700, color: "#444", mt: 1, textAlign: "center", gridColumn: "1 / -1" }}>
+            <Typography sx={{ fontWeight: 700, color: "#000", mt: 1.5, textAlign: "center", gridColumn: "1 / -1", fontSize: "1rem", letterSpacing: 0.4, borderBottom: "1px solid #EDD9D9", pb: 0.75 }}>
               Household Details
             </Typography>
 
@@ -2251,7 +2549,7 @@ function SuperAdminResident() {
                     sx={selectSx(!!errors.householdRole)}
                     error={!!errors.householdRole}
                   >
-                    <MenuItem value="" disabled></MenuItem>
+                    <MenuItem value="" disabled>Choose Household Role</MenuItem>
                     <MenuItem value="head">Head</MenuItem>
                     <MenuItem value="member">Member</MenuItem>
                   </Select>
@@ -2275,34 +2573,56 @@ function SuperAdminResident() {
                         color: errors.householdId ? "#d32f2f" : "#222",
                       }}
                     >
-                      Household
+                      Household Address
                     </Typography>
-                    <Select
-                      name="householdId"
-                      value={formData.householdId}
-                      onChange={handleInputChange}
-                      fullWidth
-                      displayEmpty
-                      sx={selectSx(!!errors.householdId)}
-                      error={!!errors.householdId}
-                    >
-                      <MenuItem value="" disabled></MenuItem>
-                      {households.length === 0 ? (
-                        <MenuItem value="" disabled>
-                          No households available
-                        </MenuItem>
-                      ) : (
-                        households.map((household) => (
-                          <MenuItem key={household.id} value={household.id}>
-                            {household.household_no || `HH-${household.id}`} -
-                            {" "}
-                            {household.household_head_resident
-                              ? `${household.household_head_resident.first_name || ""} ${household.household_head_resident.last_name || ""}`.trim()
-                              : "No head"}
-                          </MenuItem>
-                        ))
+                    <Autocomplete
+                      options={households
+                        .filter((h) => h.status !== "inactive" && h.household_head_resident)
+                        .map((h) => {
+                          const headName = `${h.household_head_resident.first_name || ""} ${h.household_head_resident.last_name || ""}`.trim();
+                          return {
+                            id: h.id,
+                            label: `${headName} - ${h.address || "No address"}`
+                          };
+                        })}
+                      getOptionLabel={(option) => option.label || ""}
+                      value={
+                        formData.householdId
+                          ? (() => {
+                              const h = households.find((hh) => String(hh.id) === String(formData.householdId));
+                              if (!h) return null;
+                              const headName = h.household_head_resident
+                                ? `${h.household_head_resident.first_name || ""} ${h.household_head_resident.last_name || ""}`.trim()
+                                : "No head";
+                              return {
+                                id: h.id,
+                                label: `${headName} - ${h.address || "No address"}`
+                              };
+                            })()
+                          : null
+                      }
+                      onChange={(event, newValue) => {
+                        handleInputChange({
+                          target: {
+                            name: "householdId",
+                            value: newValue ? newValue.id : "",
+                          },
+                        });
+                      }}
+                      isOptionEqualToValue={(option, value) => String(option.id) === String(value.id)}
+                      renderInput={(params) => (
+                        <TextField
+                          {...params}
+                          name="householdId"
+                          id="householdId"
+                          placeholder="Choose an Existing Household"
+                          variant="outlined"
+                          sx={textFieldSx(!!errors.householdId)}
+                          error={!!errors.householdId}
+                        />
                       )}
-                    </Select>
+                      fullWidth
+                    />
                     {errors.householdId && (
                       <Typography
                         variant="caption"
@@ -2315,6 +2635,26 @@ function SuperAdminResident() {
                   </Box>
                 )}
 
+                {formData.householdRole === "member" && (
+                  <Box>
+                    <Typography variant="body2" sx={{ ...fieldLabelSx, color: errors.relationshipToHead ? "#d32f2f" : "#222" }}>
+                      Relationship to Household Head
+                    </Typography>
+                    <TextField
+                      name="relationshipToHead"
+                      value={formData.relationshipToHead}
+                      onChange={handleInputChange}
+                      placeholder="e.g., spouse, child, parent, unrelated"
+                      fullWidth
+                      variant="outlined"
+                      sx={textFieldSx(!!errors.relationshipToHead)}
+                      error={!!errors.relationshipToHead}
+                      helperText={errors.relationshipToHead || ""}
+                    />
+                  </Box>
+                )}
+
+                {formData.householdRole === "head" && (
                 <Box>
                   <Typography
                     variant="body2"
@@ -2323,7 +2663,7 @@ function SuperAdminResident() {
                       color: errors.tenureType ? "#d32f2f" : "#222",
                     }}
                   >
-                    House Type
+                    Housing Tenure
                   </Typography>
                   <Select
                     name="tenureType"
@@ -2334,7 +2674,7 @@ function SuperAdminResident() {
                     sx={selectSx(!!errors.tenureType)}
                     error={!!errors.tenureType}
                   >
-                    <MenuItem value="" disabled></MenuItem>
+                    <MenuItem value="" disabled>Choose Housing Tenure</MenuItem>
                     <MenuItem value="owned">Owned</MenuItem>
                     <MenuItem value="rent">Rent</MenuItem>
                   </Select>
@@ -2348,6 +2688,7 @@ function SuperAdminResident() {
                     </Typography>
                   )}
                 </Box>
+                )}
               </>
             )}
 
@@ -2359,6 +2700,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="houseBlockLotNo"
+                placeholder="e.g., 12 or Block 3 Lot 4"
                 value={formData.houseBlockLotNo}
                 onChange={handleInputChange}
                 fullWidth
@@ -2373,6 +2715,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="streetPurokSitioSubd"
+                placeholder="e.g., Purok 2, Mabini St."
                 value={formData.streetPurokSitioSubd}
                 onChange={handleInputChange}
                 fullWidth
@@ -2387,6 +2730,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="barangay"
+                placeholder="e.g., Sto. Niño"
                 value={formData.barangay}
                 onChange={handleInputChange}
                 fullWidth
@@ -2401,6 +2745,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="cityMunicipality"
+                placeholder="e.g., Quezon City"
                 value={formData.cityMunicipality}
                 onChange={handleInputChange}
                 fullWidth
@@ -2415,6 +2760,7 @@ function SuperAdminResident() {
               </Typography>
               <TextField
                 name="province"
+                placeholder="e.g., Bulacan (leave blank for NCR)"
                 value={formData.province}
                 onChange={handleInputChange}
                 fullWidth
@@ -2436,6 +2782,7 @@ function SuperAdminResident() {
                 </Typography>
                 <TextField
                   name="reasonOfUpdate"
+                placeholder="e.g., Corrected address after verification"
                   value={formData.reasonOfUpdate}
                   onChange={handleInputChange}
                   fullWidth
@@ -2450,8 +2797,25 @@ function SuperAdminResident() {
             )}
 
             <Box
-              sx={{ display: "flex", justifyContent: "center", mt: 2, pt: 1, gridColumn: "1 / -1" }}
+              sx={{ display: "flex", justifyContent: "center", gap: 2, mt: 2, pt: 1, gridColumn: "1 / -1" }}
             >
+              <Button
+                onClick={handleCloseDialog}
+                variant="outlined"
+                sx={{
+                  borderColor: "#9F423C",
+                  color: "#9F423C",
+                  fontWeight: "bold",
+                  fontSize: "0.95rem",
+                  py: 1.2,
+                  px: 6,
+                  borderRadius: 2,
+                  textTransform: "none",
+                  "&:hover": { borderColor: "#803430", bgcolor: "rgba(159, 66, 60, 0.06)" },
+                }}
+              >
+                Close
+              </Button>
               <Button
                 onClick={handleAddClick}
                 variant="contained"
@@ -2530,8 +2894,8 @@ function SuperAdminResident() {
                       backgroundColor: "#F9F3F3",
                       borderRadius: "6px",
                       "& fieldset": { borderColor: "#D4A5A5", borderWidth: 1 },
-                      "& input": {
-                        color: "#666",
+                      "& input, & textarea": {
+                        color: "#000",
                         fontSize: "0.95rem",
                         padding: "10px 14px",
                         fontWeight: 500,
@@ -2545,7 +2909,24 @@ function SuperAdminResident() {
             ))}
           </Box>
 
-          <Box sx={{ display: "flex", justifyContent: "center", mt: 3, pt: 2 }}>
+          <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mt: 3, pt: 2 }}>
+            <Button
+              onClick={handleCloseDialog}
+              variant="outlined"
+              sx={{
+                borderColor: "#9F423C",
+                color: "#9F423C",
+                fontWeight: "bold",
+                fontSize: "0.95rem",
+                py: 1.2,
+                px: 6,
+                borderRadius: 2,
+                textTransform: "none",
+                "&:hover": { borderColor: "#803430", bgcolor: "rgba(159, 66, 60, 0.06)" },
+              }}
+            >
+              Close
+            </Button>
             <Button
               onClick={handleSubmitResident}
               variant="contained"
@@ -2639,13 +3020,13 @@ function SuperAdminResident() {
               variant="outlined"
               disabled={loading}
               sx={{
-                borderColor: "#D4A5A5",
-                color: "#111",
-                fontWeight: 600,
-                borderRadius: 2,
                 textTransform: "none",
+                borderRadius: 2,
+                fontWeight: 600,
+                color: "#64748b",
+                borderColor: "#cbd5e1",
                 px: 3,
-                "&:hover": { borderColor: "#A24848", bgcolor: "transparent" },
+                "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
               }}
             >
               Cancel
@@ -2701,10 +3082,13 @@ function SuperAdminResident() {
             }}
             disabled={loading}
             sx={{
+              textTransform: "none",
               borderRadius: 2,
+              fontWeight: 600,
+              color: "#64748b",
+              borderColor: "#cbd5e1",
               px: 4,
-              borderColor: "#ccc",
-              color: "#333",
+              "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
             }}
           >
             Cancel
@@ -2738,20 +3122,22 @@ function SuperAdminResident() {
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
             <Box
               sx={{
-                width: 42,
-                height: 42,
+                width: 38,
+                height: 38,
                 borderRadius: 2,
-                bgcolor: "#fef8f8",
+                bgcolor: "#f8fafc",
+                border: "1px solid #f1f5f9",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 color: "#9F423C",
+                flexShrink: 0,
               }}
             >
               {dataAction === "import" ? (
-                <FileUploadOutlinedIcon />
+                <FileUploadOutlinedIcon sx={{ fontSize: 21 }} />
               ) : (
-                <FileDownloadOutlinedIcon />
+                <FileDownloadOutlinedIcon sx={{ fontSize: 21 }} />
               )}
             </Box>
             <Box>
@@ -2869,12 +3255,15 @@ function SuperAdminResident() {
           <Box sx={{ display: "flex", gap: 1 }}>
             <Button
               onClick={closeActionDialog}
+              variant="outlined"
               sx={{
                 textTransform: "none",
-                color: "#666",
-                fontWeight: 600,
                 borderRadius: 2,
-                px: 2,
+                fontWeight: 600,
+                color: "#64748b",
+                borderColor: "#cbd5e1",
+                px: 2.5,
+                "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
               }}
             >
               Cancel
@@ -2985,7 +3374,7 @@ function SuperAdminResident() {
         fullWidth
         PaperProps={{ sx: { borderRadius: 3, p: 1 } }}
       >
-        <DialogTitle sx={{ fontWeight: 700, color: "#9F423C", pb: 1 }}>
+        <DialogTitle sx={{ fontWeight: 700, color: "#000000", pb: 1 }}>
           CSV Import Preview
         </DialogTitle>
         <DialogContent>
@@ -3246,6 +3635,7 @@ function SuperAdminResident() {
               fontWeight: 600,
               color: "#64748b",
               borderColor: "#cbd5e1",
+              "&:hover": { borderColor: "#94a3b8", bgcolor: "#f8fafc" },
             }}
           >
             Cancel
@@ -3548,6 +3938,28 @@ function SuperAdminResident() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* Floating Notification Toast */}
+      <Snackbar
+        open={Boolean(successMsg)}
+        autoHideDuration={4000}
+        onClose={() => setSuccessMsg("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      >
+        <Alert severity="success" variant="filled" onClose={() => setSuccessMsg("")}>
+          {successMsg}
+        </Alert>
+      </Snackbar>
+      <Snackbar
+        open={Boolean(errorMsg && !openDialog && !openConfirm && !openArchiveConfirm)}
+        autoHideDuration={4500}
+        onClose={() => setErrorMsg("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      >
+        <Alert severity="error" variant="filled" onClose={() => setErrorMsg("")}>
+          {errorMsg}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

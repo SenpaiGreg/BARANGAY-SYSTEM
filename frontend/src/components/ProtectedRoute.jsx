@@ -3,9 +3,12 @@ import { Navigate } from "react-router-dom";
 
 const ProtectedRoute = ({ element, requiredRole = null }) => {
   const user = localStorage.getItem("user");
+  const token = localStorage.getItem("access_token");
 
-  // If no user is logged in, redirect to login
-  if (!user) {
+  // Require both user metadata and a signed access token
+  if (!user || !token) {
+    localStorage.removeItem("user");
+    localStorage.removeItem("access_token");
     return <Navigate to="/login" replace />;
   }
 

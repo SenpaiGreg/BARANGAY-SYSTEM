@@ -3,17 +3,34 @@ backend/venv/
 **/__pycache__/
 *.py[cod]
 
-# Env
+# Environment & secrets
 .env
 .env.local
+.env.*
 
 # Node
 frontend/node_modules/
 frontend/dist/
+frontend/.npmrc
 
-# Editor
+# Local backups, database dumps & resident exports (never commit live data)
+backups/
+*.backup
+*.dump
+*.sqlite3
+barangay_backup_*.zip
+residents_export_*.xlsx
+*.csv
+
+# Allow schema-only PostgreSQL DDL file
+!database/schema.sql
+
+# Personal machine setup notes & editor helpers
+local-notes/
+.antigravityignore
 .vscode/
 .idea/
 
 # OS
 .DS_Store
+Thumbs.db

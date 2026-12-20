@@ -3,8 +3,9 @@ import { Box, Typography, Divider } from '@mui/material';
 import Logo1 from '../../logo/LOGO BARANGAY.png'; // Barangay logo
 import Logo2 from '../../logo/LOGO - QC.png'; // QC logo
 
-const CertificateOfResidency = forwardRef(({ resident, purpose, paperSize = 'A4' }, ref) => {
-  const today = new Date();
+const CertificateOfResidency = forwardRef(({ resident, purpose, paperSize = 'A4', controlNumber = '', issuedBy = '', issuedAt = null }, ref) => {
+  const issueDate = issuedAt ? new Date(issuedAt) : new Date();
+  const today = Number.isNaN(issueDate.getTime()) ? new Date() : issueDate;
   const day = today.getDate();
   const year = today.getFullYear();
   const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -28,11 +29,11 @@ const CertificateOfResidency = forwardRef(({ resident, purpose, paperSize = 'A4'
   validUntilDate.setMonth(validUntilDate.getMonth() + 6);
   const validUntilStr = `${monthNames[validUntilDate.getMonth()]} ${validUntilDate.getDate()}, ${validUntilDate.getFullYear()}`;
 
-  // Format full name properly
+  // Preserve exact typed capitalization from Document Details
   const getFullName = () => {
     if (!resident) return '_____________________________';
-    if (resident.full_name) return resident.full_name.toUpperCase();
-    return `${resident.first_name || ''} ${resident.middle_name ? resident.middle_name + ' ' : ''}${resident.last_name || ''}`.trim().toUpperCase() || '_____________________________';
+    if (resident.full_name) return resident.full_name;
+    return `${resident.first_name || ''} ${resident.middle_name ? resident.middle_name + ' ' : ''}${resident.last_name || ''}`.trim() || '_____________________________';
   };
 
   const getAddress = () => {
@@ -42,6 +43,9 @@ const CertificateOfResidency = forwardRef(({ resident, purpose, paperSize = 'A4'
 
   const getAge = () => {
     if (!resident) return '_____';
+    if (resident.age !== undefined && resident.age !== null && resident.age !== '') {
+      return resident.age;
+    }
     if (resident.birth_date || resident.birthDate || resident.birthdate) {
       const bDateStr = resident.birth_date || resident.birthDate || resident.birthdate;
       const bDate = new Date(bDateStr);
@@ -54,9 +58,6 @@ const CertificateOfResidency = forwardRef(({ resident, purpose, paperSize = 'A4'
         }
         return age >= 0 ? age : '_____';
       }
-    }
-    if (resident.age !== undefined && resident.age !== null && resident.age !== '') {
-      return resident.age;
     }
     return '_____';
   };
@@ -243,10 +244,16 @@ const CertificateOfResidency = forwardRef(({ resident, purpose, paperSize = 'A4'
               </ul>
 
               <Box sx={{ display: 'flex', justifyContent: 'flex-end', fontSize: '0.65rem', mb: 1 }}>
-                <Box sx={{ width: '220px' }}>
-                  <Typography sx={{ fontSize: '0.65rem', mb: 0.5 }}>Prepared by:</Typography>
-                  <Typography sx={{ fontSize: '0.65rem', mb: 0.5 }}>Reference No.:</Typography>
-                  <Typography sx={{ fontSize: '0.65rem' }}>Document File:</Typography>
+                <Box sx={{ width: '240px' }}>
+                  <Typography sx={{ fontSize: '0.65rem', mb: 0.5 }}>
+                    <strong>Prepared by:</strong> {issuedBy || 'Authorized Barangay Staff'}
+                  </Typography>
+                  <Typography sx={{ fontSize: '0.65rem', mb: 0.5 }}>
+                    <strong>Reference No.:</strong> {controlNumber || 'Pending Server Issuance'}
+                  </Typography>
+                  <Typography sx={{ fontSize: '0.65rem' }}>
+                    <strong>Document File:</strong> CERT-RES-{year}
+                  </Typography>
                 </Box>
               </Box>
 

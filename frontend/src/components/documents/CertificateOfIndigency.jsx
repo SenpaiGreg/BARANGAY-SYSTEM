@@ -3,8 +3,9 @@ import { Box, Typography, Divider } from '@mui/material';
 import Logo1 from '../../logo/LOGO BARANGAY.png';
 import Logo2 from '../../logo/LOGO - QC.png';
 
-const CertificateOfIndigency = forwardRef(({ resident, purpose, paperSize = 'A4' }, ref) => {
-  const today = new Date();
+const CertificateOfIndigency = forwardRef(({ resident, purpose, paperSize = 'A4', controlNumber = '', issuedBy = '', issuedAt = null }, ref) => {
+  const issueDate = issuedAt ? new Date(issuedAt) : new Date();
+  const today = Number.isNaN(issueDate.getTime()) ? new Date() : issueDate;
   const day = today.getDate();
   const year = today.getFullYear();
   // Format day with 'th', 'st', 'nd', 'rd'
@@ -22,8 +23,8 @@ const CertificateOfIndigency = forwardRef(({ resident, purpose, paperSize = 'A4'
 
   const getFullName = () => {
     if (!resident) return '___________________________';
-    if (resident.full_name) return resident.full_name.toUpperCase();
-    return `${resident.first_name || ''} ${resident.middle_name ? resident.middle_name + ' ' : ''}${resident.last_name || ''}`.trim().toUpperCase() || '___________________________';
+    if (resident.full_name) return resident.full_name;
+    return `${resident.first_name || ''} ${resident.middle_name ? resident.middle_name + ' ' : ''}${resident.last_name || ''}`.trim() || '___________________________';
   };
 
   const getAddress = () => {
@@ -191,8 +192,18 @@ const CertificateOfIndigency = forwardRef(({ resident, purpose, paperSize = 'A4'
               </Box>
             </Box>
             
+            {/* Server Verification Metadata */}
+            <Box sx={{ mt: 3, fontSize: '0.68rem', lineHeight: 1.35 }}>
+              <Typography sx={{ fontFamily: 'inherit', fontSize: '0.68rem' }}>
+                <strong>Control / Reference No.:</strong> {controlNumber || 'Pending Server Issuance'}
+              </Typography>
+              <Typography sx={{ fontFamily: 'inherit', fontSize: '0.68rem' }}>
+                <strong>Prepared / Issued By:</strong> {issuedBy || 'Authorized Barangay Staff'}
+              </Typography>
+            </Box>
+
             {/* Footer Notes */}
-            <Box sx={{ mt: 5 }}>
+            <Box sx={{ mt: 3 }}>
               <Typography sx={{ fontFamily: 'inherit', fontStyle: 'italic', color: '#0088CC', fontSize: '0.65rem', mb: 2 }}>
                 NOTE: NOT VALID WITHOUT BARANGAY SEAL
               </Typography>

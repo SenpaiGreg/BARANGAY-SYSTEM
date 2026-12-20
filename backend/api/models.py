@@ -1,5 +1,7 @@
 from django.db import models
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import PermissionDenied
+from django.utils import timezone
 
 class User(AbstractUser):
     """Extended User model with role-based access"""
@@ -82,7 +84,24 @@ class Resident(models.Model):
         ],
         default='N/A'
     )
+    is_indigent = models.BooleanField(default=False)
     is_archived = models.BooleanField(default=False)
+    archive_reason = models.TextField(blank=True, null=True)
+    archived_at = models.DateTimeField(blank=True, null=True)
+    archived_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='archived_residents'
+    )
+    archive_approved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='approved_archived_residents'
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -100,6 +119,22 @@ class Resident(models.Model):
             else:
                 self.resident_no = "0001"
         super().save(*args, **kwargs)
+
+
+class ResidentSectorId(models.Model):
+    """Issued PWD or Solo Parent ID details, kept separate from resident demographics."""
+    KIND_CHOICES = [('PWD', 'PWD'), ('Single Parent', 'Solo Parent')]
+
+    resident = models.ForeignKey(Resident, on_delete=models.CASCADE, related_name='sector_ids')
+    kind = models.CharField(max_length=30, choices=KIND_CHOICES)
+    issued_on = models.DateField()
+    expires_on = models.DateField(null=True, blank=True)
+    lifetime = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'resident_sector_id'
+        constraints = [models.UniqueConstraint(fields=['resident', 'kind'], name='unique_resident_sector_id')]
 
 
 class Household(models.Model):
@@ -134,6 +169,22 @@ class Household(models.Model):
     members = models.ManyToManyField(Resident, through='HouseholdMember', through_fields=('household', 'resident'), blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
     is_archived = models.BooleanField(default=False)
+    archive_reason = models.TextField(blank=True, null=True)
+    archived_at = models.DateTimeField(blank=True, null=True)
+    archived_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='archived_households'
+    )
+    archive_approved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='approved_archived_households'
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -165,10 +216,12 @@ class HouseholdMember(models.Model):
 
 
 class Document(models.Model):
-    """Document model for tracking issued documents"""
+    """Document model for tracking issued documents with server-authoritative integrity."""
     DOC_TYPES = [
         ('barangay_clearance', 'Barangay Clearance'),
         ('resident_certificate', 'Resident Certificate'),
+        ('certificate_of_residency', 'Certificate of Residency'),
+        ('certificate_of_indigency', 'Certificate of Indigency'),
         ('business_permit', 'Business Permit'),
         ('indigency', 'Indigency Certificate'),
         ('other', 'Other'),
@@ -178,23 +231,46 @@ class Document(models.Model):
         ('pending', 'Pending'),
         ('approved', 'Approved'),
         ('rejected', 'Rejected'),
+        ('prepared', 'Prepared for Printing'),
         ('completed', 'Completed'),
+        ('revoked', 'Revoked'),
     ]
     
+    control_number = models.CharField(max_length=40, unique=True, blank=True, null=True)
     resident = models.ForeignKey(Resident, on_delete=models.SET_NULL, related_name='documents', null=True, blank=True)
+    recipient_name = models.CharField(max_length=200, blank=True, null=True)
+    recipient_address = models.TextField(blank=True, default='')
+    recipient_civil_status = models.CharField(max_length=40, blank=True, default='')
+    recipient_age = models.PositiveSmallIntegerField(null=True, blank=True)
+    paper_size = models.CharField(max_length=20, blank=True, default='A4')
     purpose = models.CharField(max_length=150, blank=True, null=True)
     document_type = models.CharField(max_length=50, choices=DOC_TYPES)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='completed')
+    or_number = models.CharField(max_length=60, blank=True, null=True)
+    amount_paid = models.CharField(max_length=40, blank=True, null=True)
     request_date = models.DateTimeField(auto_now_add=True)
+    issued_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='issued_documents')
+    issued_at = models.DateTimeField(default=timezone.now)
     approved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_documents')
     approved_date = models.DateTimeField(null=True, blank=True)
     completion_date = models.DateTimeField(null=True, blank=True)
+    revoked_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='revoked_documents')
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.TextField(blank=True, null=True)
     
     class Meta:
         db_table = 'documents'
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if not self.control_number and self.pk:
+            year = (self.issued_at or timezone.now()).year
+            self.control_number = f"BRGY-{year}-{self.pk:05d}"
+            super().save(update_fields=['control_number'])
     
     def __str__(self):
-        return f"{self.get_document_type_display()} - {self.resident.username}"
+        target = self.recipient_name or (str(self.resident) if self.resident else 'Walk-in')
+        return f"{self.control_number or self.pk} - {self.get_document_type_display()} ({target})"
 
 
 class ResidentChangeRequest(models.Model):
@@ -308,8 +384,34 @@ class BarangaySettings(models.Model):
         return obj
 
 
+class LoginAttempt(models.Model):
+    """Persistent progressive brute-force login tracker keyed by username + IP."""
+    username = models.CharField(max_length=150, db_index=True)
+    ip_address = models.CharField(max_length=45, db_index=True)
+    failed_count = models.PositiveIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'login_attempt'
+        constraints = [
+            models.UniqueConstraint(fields=['username', 'ip_address'], name='unique_login_attempt_user_ip')
+        ]
+
+    def __str__(self):
+        return f"{self.username}@{self.ip_address} ({self.failed_count} fails)"
+
+
+class ImmutableAuditLogQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise PermissionDenied("Audit trail records are immutable and cannot be modified.")
+
+    def delete(self):
+        raise PermissionDenied("Audit trail records are immutable and cannot be deleted.")
+
+
 class AuditLog(models.Model):
-    """Universal audit log model covering all barangay system activities (A to F & exports)"""
+    """Universal immutable audit log model covering all barangay system activities."""
     CATEGORY_CHOICES = [
         ('resident', 'Resident Management'),
         ('household', 'Household Management'),
@@ -318,6 +420,8 @@ class AuditLog(models.Model):
         ('settings', 'Barangay Settings'),
         ('security', 'Security & Access'),
     ]
+
+    objects = ImmutableAuditLogQuerySet.as_manager()
 
     action = models.CharField(max_length=80)
     category = models.CharField(max_length=30, choices=CATEGORY_CHOICES, default='resident')
@@ -336,6 +440,14 @@ class AuditLog(models.Model):
     class Meta:
         db_table = 'audit_log'
         ordering = ['-created_at']
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise PermissionDenied("Audit trail records are immutable and cannot be modified.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionDenied("Audit trail records are immutable and cannot be deleted.")
 
     def __str__(self):
         return f"[{self.category.upper()}] {self.action} by {self.actor_name or 'System'} at {self.created_at}"

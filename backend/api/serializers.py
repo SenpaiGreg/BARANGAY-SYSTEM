@@ -23,16 +23,65 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ['id']
 
 
+class UserPublicSummarySerializer(serializers.ModelSerializer):
+    """Minimal user representation for nested references (strips email, birth_date, login timestamps)."""
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'username',
+            'first_name',
+            'last_name',
+            'role',
+            'profile_picture_url',
+        ]
+        read_only_fields = fields
+
+
 class UserLoginSerializer(serializers.Serializer):
     """Serializer for login"""
     username = serializers.CharField(required=True)
     password = serializers.CharField(required=True, write_only=True)
 
 
+RESIDENT_ACTIVE_FIELDS = [
+    'id',
+    'resident_no',
+    'first_name',
+    'last_name',
+    'middle_name',
+    'suffix',
+    'birth_date',
+    'gender',
+    'civil_status',
+    'address',
+    'employment_status',
+    'contact_no',
+    'email_address',
+    'place_of_birth',
+    'height',
+    'weight',
+    'religion',
+    'educational_attainment',
+    'house_block_lot_no',
+    'street_purok_sitio_subd',
+    'barangay',
+    'city_municipality',
+    'province',
+    'life_status',
+    'sector',
+    'is_indigent',
+    'created_at',
+    'updated_at',
+]
+
+
 class ResidentSerializer(serializers.ModelSerializer):
+    """Active resident serializer — excludes internal archive FKs and unused provincial columns."""
     class Meta:
         model = Resident
-        fields = '__all__'
+        fields = RESIDENT_ACTIVE_FIELDS
+        read_only_fields = ['id', 'resident_no', 'created_at', 'updated_at']
 
     def validate(self, data):
         first_name = data.get('first_name')
@@ -59,10 +108,47 @@ class ResidentSerializer(serializers.ModelSerializer):
         return data
 
 
+class ArchivedResidentSerializer(ResidentSerializer):
+    """Full resident representation reserved strictly for Super Admin Archive View."""
+    class Meta(ResidentSerializer.Meta):
+        fields = RESIDENT_ACTIVE_FIELDS + [
+            'provincial_house_block_lot_no',
+            'provincial_street_purok_sitio_subd',
+            'provincial_barangay',
+            'provincial_city_municipality',
+            'provincial_province',
+            'is_archived',
+            'archive_reason',
+            'archived_at',
+        ]
+
+
+class HouseholdMemberSummarySerializer(serializers.ModelSerializer):
+    """Compact member summary for household lists (strips contact, email, height/weight, religion, birthplace)."""
+    class Meta:
+        model = Resident
+        fields = [
+            'id',
+            'resident_no',
+            'first_name',
+            'middle_name',
+            'last_name',
+            'suffix',
+            'birth_date',
+            'gender',
+            'civil_status',
+            'sector',
+            'employment_status',
+            'is_indigent',
+            'is_archived',
+        ]
+        read_only_fields = fields
+
+
 class HouseholdSerializer(serializers.ModelSerializer):
-    household_head = UserSerializer(read_only=True)
-    household_head_resident = ResidentSerializer(read_only=True)
-    members = ResidentSerializer(many=True, read_only=True)
+    household_head = UserPublicSummarySerializer(read_only=True)
+    household_head_resident = HouseholdMemberSummarySerializer(read_only=True)
+    members = HouseholdMemberSummarySerializer(many=True, read_only=True)
     member_relationships = serializers.SerializerMethodField()
 
     def get_member_relationships(self, obj):
@@ -72,7 +158,7 @@ class HouseholdSerializer(serializers.ModelSerializer):
         return [
             {
                 'resident_id': membership.resident_id,
-                'resident': ResidentSerializer(membership.resident).data,
+                'resident': HouseholdMemberSummarySerializer(membership.resident).data,
                 'relationship': membership.relationship or (
                     'Head of the Family' if membership.resident_id == head_id else ''
                 ),
@@ -98,24 +184,72 @@ class HouseholdSerializer(serializers.ModelSerializer):
             'members',
             'member_relationships',
             'status',
+            'is_archived',
             'created_at',
             'updated_at',
+        ]
+        read_only_fields = ['id', 'household_no', 'is_archived', 'created_at', 'updated_at']
+
+
+class ArchivedHouseholdSerializer(HouseholdSerializer):
+    """Household serializer reserved for Super Admin Archive View."""
+    class Meta(HouseholdSerializer.Meta):
+        fields = HouseholdSerializer.Meta.fields + [
+            'archive_reason',
+            'archived_at',
         ]
 
 
 class DocumentSerializer(serializers.ModelSerializer):
-    resident = UserSerializer(read_only=True)
-    approved_by = UserSerializer(read_only=True)
+    resident = HouseholdMemberSummarySerializer(read_only=True)
+    issued_by = UserPublicSummarySerializer(read_only=True)
+    approved_by = UserPublicSummarySerializer(read_only=True)
+    revoked_by = UserPublicSummarySerializer(read_only=True)
     
     class Meta:
         model = Document
-        fields = ['id', 'resident', 'document_type', 'status', 'request_date', 'approved_by', 'approved_date', 'completion_date']
+        fields = [
+            'id',
+            'control_number',
+            'resident',
+            'recipient_name',
+              'recipient_address',
+              'recipient_civil_status',
+              'recipient_age',
+              'paper_size',
+            'document_type',
+            'purpose',
+            'or_number',
+            'amount_paid',
+            'status',
+            'request_date',
+            'issued_by',
+            'issued_at',
+            'approved_by',
+            'approved_date',
+            'completion_date',
+            'revoked_by',
+            'revoked_at',
+            'revoke_reason',
+        ]
+        read_only_fields = [
+            'id',
+            'control_number',
+            'request_date',
+            'issued_by',
+            'issued_at',
+            'approved_by',
+            'approved_date',
+            'completion_date',
+            'revoked_by',
+            'revoked_at',
+        ]
 
 
 class ResidentChangeRequestSerializer(serializers.ModelSerializer):
     resident = ResidentSerializer(read_only=True)
-    requested_by = UserSerializer(read_only=True)
-    processed_by = UserSerializer(read_only=True)
+    requested_by = UserPublicSummarySerializer(read_only=True)
+    processed_by = UserPublicSummarySerializer(read_only=True)
 
     class Meta:
         model = ResidentChangeRequest
@@ -139,8 +273,8 @@ class ResidentChangeRequestSerializer(serializers.ModelSerializer):
 
 class HouseholdChangeRequestSerializer(serializers.ModelSerializer):
     household = HouseholdSerializer(read_only=True)
-    requested_by = UserSerializer(read_only=True)
-    processed_by = UserSerializer(read_only=True)
+    requested_by = UserPublicSummarySerializer(read_only=True)
+    processed_by = UserPublicSummarySerializer(read_only=True)
 
     class Meta:
         model = HouseholdChangeRequest

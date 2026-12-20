@@ -64,15 +64,12 @@ function DiagnosticsPage() {
       };
     }
 
-    // Test 3: Login endpoint
+    // Test 3: Authenticated session verification (no hardcoded credentials)
     try {
-      const response = await API.post("/login/", {
-        username: "superadmin",
-        password: "superadmin123",
-      });
-      newTests.login = {
+      const response = await API.get("/user/me/");
+      newTests.sessionAuth = {
         status: "success",
-        message: `✓ Login endpoint works (Status: ${response.status})`,
+        message: `✓ Authenticated session verified (Status: ${response.status})`,
         data: response.data,
       };
     } catch (error) {
@@ -88,25 +85,18 @@ function DiagnosticsPage() {
       };
     }
 
-    // Test 4: User create endpoint
+    // Test 4: Read-only dashboard summary endpoint (never mutates records)
     try {
-      const response = await API.post("/user/create/", {
-        username: "diagtest" + Date.now(),
-        password: "password123",
-        first_name: "Diag",
-        last_name: "Test",
-        role: "admin",
-        email: "test@example.com",
-      });
-      newTests.userCreate = {
+      const response = await API.get("/stats/summary/");
+      newTests.statsSummary = {
         status: "success",
-        message: `✓ User create endpoint works (Status: ${response.status})`,
+        message: `✓ Dashboard summary endpoint works (Status: ${response.status})`,
         data: response.data,
       };
     } catch (error) {
-      newTests.userCreate = {
+      newTests.statsSummary = {
         status: "error",
-        message: `✗ User create endpoint failed: ${error.message}`,
+        message: `✗ Dashboard summary endpoint failed: ${error.message}`,
         error: {
           code: error.code,
           message: error.message,

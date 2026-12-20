@@ -11,11 +11,11 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
-
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
@@ -24,8 +24,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 try:
     from dotenv import load_dotenv
     # .env is stored at the repository root (one level above backend)
-    load_dotenv(BASE_DIR.parent / '.env')
-except ImportError:
+    load_dotenv(os.path.join(Path(__file__).resolve().parent.parent.parent, '.env'))
+except Exception:
     pass
 
 # SECURITY WARNING: keep the secret key used in production secret!
@@ -33,9 +33,18 @@ except ImportError:
 SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-(r#@@m-)6^fo+y0utfuhguy0k^v($klo^)9uu4@uf+t*4qh)vo')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get('DEBUG', 'True').lower() in ('1', 'true', 'yes')
+# Defaults to False when unset so production deployments fail closed.
+DEBUG = os.environ.get('DEBUG', 'False').lower() in ('1', 'true', 'yes')
 
-ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', '').split(',') if os.environ.get('ALLOWED_HOSTS') else []
+_raw_allowed_hosts = [
+    h.strip() for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h.strip()
+]
+ALLOWED_HOSTS = _raw_allowed_hosts if _raw_allowed_hosts else (['localhost', '127.0.0.1'] if DEBUG else [])
+
+# Token & shared-terminal idle session lifetimes (configurable via .env)
+ACCESS_TOKEN_TTL_SECONDS = int(os.environ.get('ACCESS_TOKEN_TTL_SECONDS', '1800'))  # 30 minutes
+IDLE_TIMEOUT_SECONDS = int(os.environ.get('IDLE_TIMEOUT_SECONDS', '900'))  # 15 minutes
+TRUSTED_PROXY_IPS = tuple(ip.strip() for ip in os.environ.get('TRUSTED_PROXY_IPS', '').split(',') if ip.strip())
 
 
 # Application definition
@@ -65,9 +74,16 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware', # Anti-clickjacking shield
 ]
 
-CORS_ALLOWED_ORIGINS = [
-  "http://localhost:5173",
+_raw_cors_origins = [
+    o.strip()
+    for o in os.environ.get(
+        'CORS_ALLOWED_ORIGINS',
+        'http://localhost:5173,http://127.0.0.1:5173',
+    ).split(',')
+    if o.strip()
 ]
+CORS_ALLOWED_ORIGINS = _raw_cors_origins
+CORS_ALLOW_ALL_ORIGINS = False
 
 # Comprehensive CORS Configuration for axios
 CORS_ALLOW_HEADERS = [
@@ -80,7 +96,6 @@ CORS_ALLOW_HEADERS = [
     "user-agent",
     "x-csrftoken",
     "x-requested-with",
-    "x-user-id",  # Custom header for user tracking
 ]
 
 CORS_EXPOSE_HEADERS = [
@@ -141,6 +156,37 @@ if not DEBUG:
         raise RuntimeError('SECRET_KEY must be set in production')
     if not os.environ.get('DB_PASSWORD'):
         raise RuntimeError('DB_PASSWORD must be set in production')
+    if not ALLOWED_HOSTS or '*' in ALLOWED_HOSTS:
+        raise RuntimeError('Explicit ALLOWED_HOSTS (no wildcard) must be set when DEBUG=False')
+
+# Use isolated in-memory SQLite for `manage.py test` by default so test runs
+# never require PostgreSQL CREATEDB privileges or external socket access.
+if 'test' in sys.argv and os.environ.get('USE_POSTGRES_FOR_TESTS', 'False').lower() not in ('1', 'true', 'yes'):
+    DATABASES['default'] = {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': ':memory:',
+    }
+    MIGRATION_MODULES = {'api': None}
+    if 'testserver' not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS = [*ALLOWED_HOSTS, 'testserver']
+
+# Baseline HTTP & Cookie Security Headers
+SECURE_CONTENT_TYPE_NOSNIFF = True
+X_FRAME_OPTIONS = 'DENY'
+SECURE_REFERRER_POLICY = 'same-origin'
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+SESSION_COOKIE_AGE = ACCESS_TOKEN_TTL_SECONDS
+CSRF_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = 'Lax'
+
+if os.environ.get('ENABLE_HTTPS', 'False').lower() in ('1', 'true', 'yes'):
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
 
 
 # Password validation

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useNavigate, Outlet, Link } from "react-router-dom";
+import { useNavigate, useLocation, Outlet, Link } from "react-router-dom";
 import {
   AppBar,
   Toolbar,
@@ -14,14 +14,25 @@ import {
 import { ThemeProvider } from "@mui/material/styles";
 import LogoutIcon from "@mui/icons-material/Logout";
 import SettingsIcon from "@mui/icons-material/Settings";
+import MenuIcon from "@mui/icons-material/Menu";
 import TestLogo from "../../logo/LOGO BARANGAY.png";
 import theme from "../../theme/theme";
+import API from "../../api/axiosConfig";
 
 function AdminLayout() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [anchorEl, setAnchorEl] = useState(null);
+  const [navigationAnchor, setNavigationAnchor] = useState(null);
   
   const user = JSON.parse(localStorage.getItem("user") || "{}");
+  const navigationItems = [
+    ["Dashboard", "/admin"],
+    ["Residents", "/admin/resident"],
+    ["Households", "/admin/households"],
+    ["Documents", "/admin/documents"],
+    ["Request", "/admin/request"],
+  ];
 
   const handleProfileMenuOpen = (event) => {
     setAnchorEl(event.currentTarget);
@@ -31,14 +42,68 @@ function AdminLayout() {
     setAnchorEl(null);
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("user");
+  const handleLogout = React.useCallback(async (reason = "User signed out", customMessage = "Successfully logged out.", type = "success") => {
+    const reasonText = typeof reason === "string" ? reason : "User signed out";
+    const msgText = typeof customMessage === "string" ? customMessage : "Successfully logged out.";
     setAnchorEl(null);
-    navigate("/login", { 
-      replace: true, 
-      state: { message: "Successfully logged out.", type: "success" } 
+    try {
+      await API.post("/logout/", { reason: reasonText });
+    } catch {
+      // Ignore logout network error
+    }
+    localStorage.removeItem("access_token");
+    localStorage.removeItem("user");
+    navigate("/login", {
+      replace: true,
+      state: { message: msgText, type: typeof type === "string" ? type : "success" },
     });
-  };
+  }, [navigate]);
+
+  // Keep the token current while the user interacts; expire only after inactivity.
+  React.useEffect(() => {
+    const idleTimeoutMs = (Number(localStorage.getItem("idle_timeout_seconds")) || 900) * 1000;
+    let lastActivity = Date.now();
+    let lastRefresh = Date.now();
+    let refreshPending = false;
+
+    const refreshIfActive = (now) => {
+      if (refreshPending || now - lastRefresh < 60 * 1000 || now - lastActivity >= idleTimeoutMs) return;
+      refreshPending = true;
+      API.post("/token/refresh/")
+        .then(() => { lastRefresh = Date.now(); })
+        .catch(() => {})
+        .finally(() => { refreshPending = false; });
+    };
+
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastActivity >= idleTimeoutMs) return;
+      lastActivity = now;
+      refreshIfActive(lastActivity);
+    };
+
+    const events = ["mousemove", "mousedown", "click", "keydown", "input", "scroll", "touchstart"];
+    events.forEach((evt) => window.addEventListener(evt, recordActivity, { passive: true }));
+
+    const interval = setInterval(() => {
+      const now = Date.now();
+      if (now - lastActivity >= idleTimeoutMs) {
+        clearInterval(interval);
+        handleLogout(
+          "Auto-logout due to terminal inactivity",
+          "Your session expired due to inactivity. Please log in again.",
+          "warning",
+        );
+      } else if (now - lastActivity < 60 * 1000) {
+        refreshIfActive(now);
+      }
+    }, 15000);
+
+    return () => {
+      clearInterval(interval);
+      events.forEach((evt) => window.removeEventListener(evt, recordActivity));
+    };
+  }, [handleLogout]);
 
   const handleManageSettings = () => {
     setAnchorEl(null);
@@ -47,9 +112,10 @@ function AdminLayout() {
 
   return (
     <ThemeProvider theme={theme}>
+      {location.state?.passwordChanged && <Alert severity="success" onClose={() => navigate(location.pathname, { replace: true, state: null })}>Your password has been changed successfully. You are now signed in.</Alert>}
       {/* Navbar */}
       <AppBar position="static" color="primary" elevation={0} sx={{ width: "100%" }}>
-        <Toolbar sx={{ display: "flex", justifyContent: "space-between", minHeight: 100, px: 4, overflowX: "auto" }}>
+        <Toolbar sx={{ display: "flex", justifyContent: "flex-start", flexWrap: "wrap", minHeight: 100, px: { xs: 2, lg: 4 }, py: 1, gap: 1 }}>
           {/* Logo and Title */}
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <img
@@ -94,118 +160,60 @@ function AdminLayout() {
           </div>
 
           {/* Navigation Buttons */}
-          <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: 1 }}>
+          <Box component="nav" aria-label="Admin navigation" sx={{ display: "none", alignItems: "center", gap: 1, ml: "auto", "@media (min-width: 1200px)": { display: "flex" } }}>
+            {navigationItems.map(([label, path]) => (
+              <Button
+                key={path}
+                component={Link}
+                to={path}
+                aria-current={location.pathname === path ? "page" : undefined}
+                sx={{
+                  color: "white",
+                  minWidth: "8rem",
+                  my: 1,
+                  fontWeight: 600,
+                  textTransform: "none",
+                  borderRadius: 0,
+                  "&:hover": { backgroundColor: "#e5cbcb", color: "black" },
+                  "&:focus-visible": { outline: "2px solid white", outlineOffset: -2 },
+                }}
+              >
+                {label}
+              </Button>
+            ))}
+          </Box>
+          <Box sx={{ display: "flex", alignItems: "center", ml: "auto", "@media (min-width: 1200px)": { ml: 0 } }}>
             <Button
-              component={Link}
-              to="/admin"
-              sx={{
-                color: "white",
-                width: "8rem",
-                margin: "1rem 0",
-                fontWeight: "600",
-                textTransform: "none",
-                textDecoration: "none",
-                "&:hover": { backgroundColor: "#e5cbcb", color: "black" },
-                "&:focus": {
-                  backgroundColor: "#ffffffde",
-                  color: "black",
-                  borderColor: "#e5cbcb",
-                  outline: "none",
-                },
-                borderRadius: "0",
-              }}
+              onClick={(event) => setNavigationAnchor(event.currentTarget)}
+              startIcon={<MenuIcon />}
+              aria-label="Open navigation menu"
+              aria-controls={navigationAnchor ? "admin-navigation-menu" : undefined}
+              aria-expanded={Boolean(navigationAnchor)}
+              aria-haspopup="menu"
+              sx={{ display: "inline-flex", "@media (min-width: 1200px)": { display: "none" }, color: "white", textTransform: "none", mr: 1 }}
             >
-              Dashboard
+              Menu
             </Button>
-            <Button
-              component={Link}
-              to="/admin/resident"
-              sx={{
-                color: "white",
-                width: "8rem",
-                margin: "1rem 0",
-                fontWeight: "600",
-                textTransform: "none",
-                textDecoration: "none",
-                "&:hover": { backgroundColor: "#e5cbcb", color: "black" },
-                "&:focus": {
-                  backgroundColor: "#ffffffde",
-                  color: "black",
-                  borderColor: "#e5cbcb",
-                  outline: "none",
-                },
-                borderRadius: "0",
-              }}
+            <Menu
+              id="admin-navigation-menu"
+              anchorEl={navigationAnchor}
+              open={Boolean(navigationAnchor)}
+              onClose={() => setNavigationAnchor(null)}
+              slotProps={{ paper: { sx: { maxHeight: "min(70vh, 500px)", minWidth: 200 } } }}
             >
-              Residents
-            </Button>
-            <Button
-              component={Link}
-              to="/admin/households"
-              sx={{
-                color: "white",
-                width: "8rem",
-                margin: "1rem 0",
-                fontWeight: "600",
-                textTransform: "none",
-                textDecoration: "none",
-                "&:hover": { backgroundColor: "#e5cbcb", color: "black" },
-                "&:focus": {
-                  backgroundColor: "#ffffffde",
-                  color: "black",
-                  borderColor: "#e5cbcb",
-                  outline: "none",
-                },
-                borderRadius: "0",
-              }}
-            >
-              Households
-            </Button>
-            <Button
-              component={Link}
-              to="/admin/documents"
-              sx={{
-                color: "white",
-                width: "8rem",
-                margin: "1rem 0",
-                fontWeight: "600",
-                textTransform: "none",
-                textDecoration: "none",
-                "&:hover": { backgroundColor: "#e5cbcb", color: "black" },
-                "&:focus": {
-                  backgroundColor: "#ffffffde",
-                  color: "black",
-                  borderColor: "#e5cbcb",
-                  outline: "none",
-                },
-                borderRadius: "0",
-              }}
-            >
-              Documents
-            </Button>
-            <Button
-              component={Link}
-              to="/admin/request"
-              sx={{
-                color: "white",
-                width: "8rem",
-                margin: "1rem 0",
-                fontWeight: "600",
-                textTransform: "none",
-                textDecoration: "none",
-                "&:hover": { backgroundColor: "#e5cbcb", color: "black" },
-                "&:focus": {
-                  backgroundColor: "#ffffffde",
-                  color: "black",
-                  borderColor: "#e5cbcb",
-                  outline: "none",
-                },
-                borderRadius: "0",
-              }}
-            >
-              Request
-            </Button>
-
+              {navigationItems.map(([label, path]) => (
+                <MenuItem
+                  key={path}
+                  component={Link}
+                  to={path}
+                  selected={location.pathname === path}
+                  aria-current={location.pathname === path ? "page" : undefined}
+                  onClick={() => setNavigationAnchor(null)}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+            </Menu>
             {/* Profile Menu */}
             <Button
               onClick={handleProfileMenuOpen}
@@ -232,28 +240,57 @@ function AdminLayout() {
               transformOrigin={{ vertical: "top", horizontal: "right" }}
               PaperProps={{
                 sx: {
-                  backgroundColor: "#f5f5f5",
-                  borderRadius: "8px",
-                  boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
+                  backgroundColor: "#ffffff",
+                  borderRadius: "10px",
+                  boxShadow: "0 6px 20px rgba(0,0,0,0.14)",
+                  minWidth: 220,
                 },
               }}
             >
-              <MenuItem disabled sx={{ textAlign: "center", py: 1.5, borderBottom: "1px solid #ddd" }}>
-                <div style={{ width: "100%", display: "flex", alignItems: "center", gap: "10px" }}>
-                  <Avatar
-                    src={user.profile_picture_url || undefined}
-                    sx={{ width: 34, height: 34, bgcolor: "#9F423C", color: "#fff", fontWeight: 700 }}
+              <Box
+                sx={{
+                  px: 2,
+                  py: 1.5,
+                  borderBottom: "1px solid #e5e7eb",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1.5,
+                }}
+              >
+                <Avatar
+                  src={user.profile_picture_url || undefined}
+                  sx={{
+                    width: 42,
+                    height: 42,
+                    bgcolor: "#9F423C",
+                    color: "#fff",
+                    fontWeight: 700,
+                    border: "1px solid #e5e7eb",
+                    flexShrink: 0,
+                  }}
+                >
+                  {`${user.first_name?.[0] || ""}${user.last_name?.[0] || ""}`.toUpperCase() || "A"}
+                </Avatar>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography
+                    sx={{
+                      fontWeight: 700,
+                      fontSize: "0.95rem",
+                      color: "#000000",
+                      lineHeight: 1.25,
+                    }}
+                    noWrap
                   >
-                    {`${user.first_name?.[0] || ""}${user.last_name?.[0] || ""}`.toUpperCase() || "A"}
-                  </Avatar>
-                  <Typography sx={{ fontWeight: 700, fontSize: "1rem" }}>
-                    {user.first_name || user.username}
+                    {`${user.first_name || ""} ${user.last_name || ""}`.trim() || user.username || "Admin"}
                   </Typography>
-                  <Typography variant="caption" sx={{ color: "#666", display: "block", mt: 0.5 }}>
+                  <Typography
+                    variant="caption"
+                    sx={{ color: "#555555", fontWeight: 500, display: "block", mt: 0.2 }}
+                  >
                     Admin
                   </Typography>
-                </div>
-              </MenuItem>
+                </Box>
+              </Box>
               <MenuItem onClick={handleManageSettings} sx={{ py: 1.2, px: 2, "&:hover": { backgroundColor: "#e8e8e8" } }}>
                 <SettingsIcon sx={{ mr: 1.5, color: "#666" }} />
                 <Typography>Manage Settings</Typography>

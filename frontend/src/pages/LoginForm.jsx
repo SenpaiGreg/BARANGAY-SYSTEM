@@ -7,23 +7,20 @@ import {
   Container,
   Paper,
   InputAdornment,
+  IconButton,
   Alert,
   CircularProgress,
-  Snackbar,
-  Slide,
 } from "@mui/material";
 import PersonIcon from "@mui/icons-material/Person";
 import LockIcon from "@mui/icons-material/Lock";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import { useNavigate } from "react-router-dom";
 import { useLocation } from "react-router-dom";
 import TestLogo from "../logo/LOGO BARANGAY.png";
 import API from "../api/axiosConfig";
-
-function SlideTransition(props) {
-  return <Slide {...props} direction="down" />;
-}
 
 const LoginForm = () => {
   const navigate = useNavigate();
@@ -35,6 +32,13 @@ const LoginForm = () => {
       setMessageType(location.state.type || "success");
       // Clear the state so it doesn't reappear on refresh
       window.history.replaceState({}, document.title);
+    } else {
+      const notice = sessionStorage.getItem("session_notice");
+      if (notice) {
+        sessionStorage.removeItem("session_notice");
+        setMessage(notice);
+        setMessageType("warning");
+      }
     }
   }, [location]);
 
@@ -42,7 +46,17 @@ const LoginForm = () => {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("error"); // "error" | "success" | "warning"
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({ username: "", password: "" });
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
+
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return undefined;
+    const timer = setInterval(() => {
+      setLockoutSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockoutSeconds]);
 
   // Handle input changes
   const handleChange = (e) => {
@@ -70,11 +84,6 @@ const LoginForm = () => {
       isValid = false;
     }
 
-    if (form.password && form.password.length < 1) {
-      newErrors.password = "Password cannot be empty";
-      isValid = false;
-    }
-
     setErrors(newErrors);
     return isValid;
   };
@@ -92,12 +101,19 @@ const LoginForm = () => {
 
     setLoading(true);
     setMessage("");
+    setErrors({ username: "", password: "" });
 
     try {
       const response = await API.post("login/", form);
 
       if (response.data.success) {
-        // Store user data
+        // Store signed access token and user data
+        if (response.data.access_token) {
+          localStorage.setItem("access_token", response.data.access_token);
+        }
+        if (response.data.idle_timeout_seconds) {
+          localStorage.setItem("idle_timeout_seconds", String(response.data.idle_timeout_seconds));
+        }
         localStorage.setItem("user", JSON.stringify(response.data.user));
 
         const fName = response.data.user.first_name;
@@ -115,19 +131,15 @@ const LoginForm = () => {
           );
         }
 
-        // Redirect based on role after a short delay
-        setTimeout(() => {
-          if (response.data.user.requires_password_change) {
-            navigate("/change-password", { replace: true });
-          } else if (response.data.user.role === "super_admin") {
-            navigate("/super-admin", { replace: true });
-          } else if (response.data.user.role === "admin") {
-            navigate("/admin", { replace: true });
-          } else {
-            // Resident or other roles
-            navigate("/login", { replace: true });
-          }
-        }, 2000);
+        if (response.data.user.requires_password_change) {
+          navigate("/change-password", { replace: true });
+        } else if (response.data.user.role === "super_admin") {
+          navigate("/super-admin", { replace: true });
+        } else if (response.data.user.role === "admin") {
+          navigate("/admin", { replace: true });
+        } else {
+          navigate("/login", { replace: true });
+        }
       } else {
         setMessageType("error");
         setMessage(response.data.message || "Login failed. Please try again.");
@@ -135,9 +147,17 @@ const LoginForm = () => {
     } catch (error) {
       setMessageType("error");
 
-      if (error.response?.status === 401) {
+      if (error.response?.status === 429) {
+        const retryAfter = Number(error.response.data?.retry_after || 30);
+        setLockoutSeconds(retryAfter);
+        setMessageType("warning");
         setMessage(
-          error.response.data?.message || "Invalid credentials. Please check and try again.",
+          error.response.data?.message ||
+            `Too many failed login attempts. Please wait ${retryAfter} seconds before trying again.`,
+        );
+      } else if (error.response?.status === 401) {
+        setMessage(
+          error.response.data?.message || "Invalid username or password",
         );
       } else if (error.response?.status === 400) {
         const errorMsg =
@@ -162,7 +182,9 @@ const LoginForm = () => {
           "Connection error. Make sure the backend server is running on http://localhost:8000",
         );
       }
-      console.error("Login error:", error);
+      if (import.meta.env.DEV && ![400, 401, 429].includes(error.response?.status)) {
+        console.error("Login error:", error);
+      }
     } finally {
       setLoading(false);
     }
@@ -176,16 +198,21 @@ const LoginForm = () => {
         justifyContent: "center",
         alignItems: "center",
         minHeight: "100vh",
+        py: 3,
+        boxSizing: "border-box",
+        backgroundColor: "#fff",
       }}
     >
       <Paper
         elevation={3}
         sx={{
-          padding: "3rem 2.5rem",
-          borderRadius: "12px",
-          border: "2px solid #C85A54",
+          padding: { xs: "2rem 1.5rem", sm: "2.75rem 2.5rem" },
+          borderRadius: "20px",
+          border: "1px solid #eadbd7",
+          backgroundColor: "#fff",
+          boxShadow: "0 18px 50px rgba(91, 43, 48, 0.12)",
           width: "100%",
-          maxWidth: "400px",
+          maxWidth: "420px",
         }}
       >
         {/* Logo */}
@@ -200,8 +227,8 @@ const LoginForm = () => {
             src={TestLogo}
             alt="Barangay Logo"
             style={{
-              width: "90px",
-              height: "90px",
+              width: "84px",
+              height: "84px",
               borderRadius: "50%",
               objectFit: "cover",
             }}
@@ -334,7 +361,7 @@ const LoginForm = () => {
             <TextField
               fullWidth
               name="password"
-              type="password"
+              type={showPassword ? "text" : "password"}
               value={form.password}
               onChange={handleChange}
               placeholder="Enter your password"
@@ -347,6 +374,18 @@ const LoginForm = () => {
                 startAdornment: (
                   <InputAdornment position="start">
                     <LockIcon sx={{ color: "#C85A54", mr: 1 }} />
+                  </InputAdornment>
+                ),
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <IconButton
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      onClick={() => setShowPassword((visible) => !visible)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      edge="end"
+                    >
+                      {showPassword ? <VisibilityOffIcon /> : <VisibilityIcon />}
+                    </IconButton>
                   </InputAdornment>
                 ),
               }}
@@ -381,7 +420,7 @@ const LoginForm = () => {
             fullWidth
             variant="contained"
             type="submit"
-            disabled={loading}
+            disabled={loading || lockoutSeconds > 0}
             sx={{
               backgroundColor: "#A0474D",
               color: "white",
@@ -409,6 +448,8 @@ const LoginForm = () => {
                 <CircularProgress size={20} sx={{ color: "#666" }} />
                 Logging in...
               </Box>
+            ) : lockoutSeconds > 0 ? (
+              `Locked (${lockoutSeconds}s)`
             ) : (
               "Login"
             )}
